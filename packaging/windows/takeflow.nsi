@@ -8,8 +8,11 @@ Unicode True
 !ifndef SOURCE_DIR
   !define SOURCE_DIR "..\..\target\release"
 !endif
+!ifndef APP_VERSION
+  !define APP_VERSION "0.1.0"
+!endif
 !ifndef OUT_FILE
-  !define OUT_FILE "Takeflow_1.0.0_x64-setup.exe"
+  !define OUT_FILE "Takeflow_${APP_VERSION}_x64-setup.exe"
 !endif
 
 Name "Takeflow"
@@ -45,7 +48,7 @@ Section "Takeflow (required)" SEC_MAIN
 
   WriteRegStr HKCU "Software\Takeflow" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayName" "Takeflow"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "Publisher" "Takeflow"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayIcon" "$INSTDIR\takeflow.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "UninstallString" '"$INSTDIR\uninstall.exe"'

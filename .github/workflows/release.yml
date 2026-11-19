@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    name: windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binaries
+        run: cargo build --release --locked -p takeflow -p takeflow-mcp
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            choco install nsis --no-progress -y
+          }
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Build installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd packaging/windows
+          makensis -V2 -DSOURCE_DIR="$GITHUB_WORKSPACE/target/release" takeflow.nsi
+          ls -l Takeflow_*.exe
+
+      - name: Checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd packaging/windows
+          for file in Takeflow_*_x64-setup.exe; do
+            sha256sum "$file" > "$file.sha256"
+            cat "$file.sha256"
+          done
+
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            packaging/windows/Takeflow_*_x64-setup.exe
+            packaging/windows/Takeflow_*_x64-setup.exe.sha256
+          fail_on_unmatched_files: true
+          generate_release_notes: true

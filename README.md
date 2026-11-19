@@ -14,7 +14,7 @@
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-2f7bf5?style=flat-square">
   <img alt="Rust core, no frontend build" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-3a3a3a?style=flat-square">
-  <img alt="Status: 1.0" src="https://img.shields.io/badge/status-1.0-2ea043?style=flat-square">
+  <img alt="Status: 0.1.0" src="https://img.shields.io/badge/status-0.1.0-2ea043?style=flat-square">
 </p>
 
 ![The Takeflow window: two sessions of OBS takes, each row showing the original file name, date created, resolution, frame rate, length and the proposed new name](docs/images/library.jpg)
@@ -60,7 +60,9 @@ cargo build --release -p takeflow              # takeflow.exe and takeflow-mcp.e
 cargo test --workspace --all-targets           # the suite
 ```
 
-Installers are attached to each [release](https://github.com/AlexThomasSimi/takeflow/releases).
+Windows installers are attached to each [release](https://github.com/AlexThomasSimi/takeflow/releases/latest) — currently
+`Takeflow_0.1.0_x64-setup.exe`, with a `.sha256` beside it. It installs per-user (no admin) and is
+unsigned, so SmartScreen asks once before the first run.
 
 ## Layout
 
