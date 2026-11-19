@@ -1,0 +1,20 @@
+[package]
+name = "takeflow-egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+publish = false
+
+[[bin]]
+name = "takeflow-egui"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.37"
+bytemuck = { version = "1", features = ["derive"] }
+
+# Only the Windows acrylic path needs to reach the raw window handle.
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"

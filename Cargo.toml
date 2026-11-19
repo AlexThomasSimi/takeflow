@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/takeflow-core", "crates/takeflow-mcp", "apps/takeflow"]
+members = [
+    "crates/takeflow-core",
+    "crates/takeflow-mcp",
+    "apps/takeflow",
+    "apps/takeflow-egui",
+]
 
 [workspace.package]
 version = "0.1.0"
