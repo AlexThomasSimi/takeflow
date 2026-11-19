@@ -1,0 +1,107 @@
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::model::{is_gap_minutes, NumberingScope, Settings, DEFAULT_TEMPLATE};
+
+pub fn config_dir() -> PathBuf {
+    if let Some(dir) = env::var_os("TAKEFLOW_CONFIG_DIR") {
+        return PathBuf::from(dir);
+    }
+    if cfg!(windows) {
+        if let Some(appdata) = env::var_os("APPDATA") {
+            return PathBuf::from(appdata).join("Takeflow");
+        }
+    }
+    if cfg!(target_os = "macos") {
+        if let Some(home) = env::var_os("HOME") {
+            return PathBuf::from(home).join("Library").join("Application Support").join("Takeflow");
+        }
+    }
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("takeflow")
+}
+
+pub fn config_path() -> PathBuf {
+    config_dir().join("config.json")
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsPatch {
+    pub folder: Option<String>,
+    pub gap_minutes: Option<u32>,
+    pub name_template: Option<String>,
+    pub numbering: Option<NumberingScope>,
+    pub ffprobe_path: Option<String>,
+}
+
+pub fn normalize(mut settings: Settings) -> Settings {
+    if settings.folder.as_ref().map(|folder| folder.trim().is_empty()).unwrap_or(false) {
+        settings.folder = None;
+    }
+    if !is_gap_minutes(settings.gap_minutes) {
+        settings.gap_minutes = 15;
+    }
+    if !settings.name_template.contains("{n}") {
+        settings.name_template = DEFAULT_TEMPLATE.to_string();
+    }
+    if settings.ffprobe_path.as_ref().map(|path| path.trim().is_empty()).unwrap_or(false) {
+        settings.ffprobe_path = None;
+    }
+    settings
+}
+
+pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {
+    if let Some(folder) = patch.folder {
+        settings.folder = if folder.trim().is_empty() { None } else { Some(folder) };
+    }
+    if let Some(gap) = patch.gap_minutes {
+        if is_gap_minutes(gap) {
+            settings.gap_minutes = gap;
+        }
+    }
+    if let Some(template) = patch.name_template {
+        if template.contains("{n}") {
+            settings.name_template = template;
+        }
+    }
+    if let Some(numbering) = patch.numbering {
+        settings.numbering = numbering;
+    }
+    if let Some(ffprobe) = patch.ffprobe_path {
+        settings.ffprobe_path = if ffprobe.trim().is_empty() { None } else { Some(ffprobe) };
+    }
+    normalize(settings)
+}
+
+pub fn load_from(path: &Path) -> Option<Settings> {
+    let raw = fs::read_to_string(path).ok()?;
+    let parsed: Settings = serde_json::from_str(&raw).ok()?;
+    Some(normalize(parsed))
+}
+
+pub fn save_to(path: &Path, settings: &Settings) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let json = serde_json::to_string_pretty(settings).map_err(|error| error.to_string())?;
+    fs::write(&temp, format!("{}\n", json)).map_err(|error| error.to_string())?;
+    fs::rename(&temp, path).map_err(|error| error.to_string())
+}
+
+pub fn load_settings() -> Settings {
+    load_from(&config_path()).unwrap_or_default()
+}
+
+pub fn save_settings(patch: SettingsPatch) -> Result<Settings, String> {
+    let next = apply_patch(load_settings(), patch);
+    save_to(&config_path(), &next)?;
+    Ok(next)
+}

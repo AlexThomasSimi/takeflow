@@ -1,0 +1,160 @@
+use serde::{Deserialize, Serialize};
+
+pub const VIDEO_EXTENSIONS: [&str; 6] = [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"];
+
+pub const GAP_CHOICES: [u32; 7] = [5, 10, 15, 30, 45, 60, 120];
+
+pub const DEFAULT_TEMPLATE: &str = "{n} - {fps}fps";
+
+pub fn is_video_extension(ext: &str) -> bool {
+    let lower = ext.to_ascii_lowercase();
+    VIDEO_EXTENSIONS.contains(&lower.as_str())
+}
+
+pub fn is_gap_minutes(value: u32) -> bool {
+    GAP_CHOICES.contains(&value)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaInfo {
+    pub fps: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub codec: Option<String>,
+    pub duration_sec: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recording {
+    pub path: String,
+    pub file_name: String,
+    pub ext: String,
+    pub size_bytes: u64,
+    pub created_at_ms: i64,
+    pub modified_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Session {
+    pub index: usize,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub recordings: Vec<Recording>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NumberingScope {
+    #[default]
+    Global,
+    Session,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub folder: Option<String>,
+    pub gap_minutes: u32,
+    pub name_template: String,
+    pub numbering: NumberingScope,
+    pub ffprobe_path: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { folder: None, gap_minutes: 15, name_template: DEFAULT_TEMPLATE.to_string(), numbering: NumberingScope::Global, ffprobe_path: None }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PlanConflict {
+    None,
+    Exists,
+    Duplicate,
+    Unchanged,
+    Invalid,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanEntry {
+    pub path: String,
+    pub from: String,
+    pub to: String,
+    pub ext: String,
+    pub conflict: PlanConflict,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    pub session_index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenamePlan {
+    pub folder: Option<String>,
+    pub template: String,
+    pub numbering: NumberingScope,
+    pub entries: Vec<PlanEntry>,
+    pub conflicts: usize,
+    pub generated_at_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenamedPair {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameFailure {
+    pub path: String,
+    pub file_name: String,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameReport {
+    pub renamed: Vec<RenamedPair>,
+    pub unchanged: usize,
+    pub failed: Vec<RenameFailure>,
+    pub finished_at_ms: i64,
+    pub duration_ms: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeStatus {
+    pub available: bool,
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResult {
+    pub folder: String,
+    pub recordings: Vec<Recording>,
+    pub skipped_files: usize,
+    pub probe: ProbeStatus,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub path: String,
+    pub media: Option<MediaInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_error: Option<String>,
+}

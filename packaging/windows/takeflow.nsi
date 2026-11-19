@@ -1,0 +1,68 @@
+; Takeflow NSIS installer — pure NSIS, no bundler required.
+; Built with: makensis /DSOURCE_DIR=<dir with takeflow.exe + takeflow-mcp.exe> takeflow.nsi
+
+Unicode True
+
+!include "MUI2.nsh"
+
+!ifndef SOURCE_DIR
+  !define SOURCE_DIR "..\..\target\release"
+!endif
+!ifndef OUT_FILE
+  !define OUT_FILE "Takeflow_1.0.0_x64-setup.exe"
+!endif
+
+Name "Takeflow"
+OutFile "${OUT_FILE}"
+InstallDir "$LOCALAPPDATA\Programs\Takeflow"
+InstallDirRegKey HKCU "Software\Takeflow" "InstallDir"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+ShowInstDetails show
+
+!define MUI_ICON "..\..\apps\takeflow\icons\icon.ico"
+!define MUI_UNICON "..\..\apps\takeflow\icons\icon.ico"
+!define MUI_ABORTWARNING
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+Section "Takeflow (required)" SEC_MAIN
+  SectionIn RO
+  SetOutPath "$INSTDIR"
+
+  File "${SOURCE_DIR}\takeflow.exe"
+  File "${SOURCE_DIR}\takeflow-mcp.exe"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+
+  CreateShortCut "$SMPROGRAMS\Takeflow.lnk" "$INSTDIR\takeflow.exe"
+  CreateShortCut "$DESKTOP\Takeflow.lnk" "$INSTDIR\takeflow.exe"
+
+  WriteRegStr HKCU "Software\Takeflow" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayName" "Takeflow"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayVersion" "1.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "Publisher" "Takeflow"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayIcon" "$INSTDIR\takeflow.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "NoRepair" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "EstimatedSize" 8000
+SectionEnd
+
+Section "Uninstall"
+  Delete "$INSTDIR\takeflow.exe"
+  Delete "$INSTDIR\takeflow-mcp.exe"
+  Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR"
+
+  Delete "$SMPROGRAMS\Takeflow.lnk"
+  Delete "$DESKTOP\Takeflow.lnk"
+
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow"
+  DeleteRegKey HKCU "Software\Takeflow"
+SectionEnd

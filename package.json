@@ -1,0 +1,10 @@
+{
+  "name": "takeflow",
+  "productName": "Takeflow",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Takeflow - a lightweight recording organizer for OBS creators",
+  "scripts": {
+    "test": "node scripts/test.mjs"
+  }
+}

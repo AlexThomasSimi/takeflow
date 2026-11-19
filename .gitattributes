@@ -1,0 +1,12 @@
+# Normalize text to LF in the repository so Windows and CI agree.
+* text=auto eol=lf
+
+# Installer scripts are written for Windows tooling; keep their line endings.
+*.nsi text eol=crlf
+*.bat text eol=crlf
+
+# Binary assets.
+*.png binary
+*.ico binary
+*.exe binary
+*.dll binary

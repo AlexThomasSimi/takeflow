@@ -1,0 +1,14 @@
+[package]
+name = "takeflow-mcp"
+version.workspace = true
+edition.workspace = true
+description = "Takeflow MCP server over stdio"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+chrono = { workspace = true }
+takeflow-core = { path = "../takeflow-core" }
+
+[dev-dependencies]
+tempfile = { workspace = true }

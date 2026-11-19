@@ -1,0 +1,5 @@
+# Keep clippy noise in line with the other craft apps.
+avoid-breaking-exported-api = false
+
+# Crates in this workspace are local; there is no published API to protect yet.
+disallowed-methods = []

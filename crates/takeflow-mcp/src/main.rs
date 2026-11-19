@@ -1,0 +1,471 @@
+use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
+use takeflow_core::naming::{format_duration, format_fps};
+use takeflow_core::{
+    config_path, group_into_sessions, load_settings, preview_plan, probe_status, read_library, rename_with_plan, save_settings, NumberingScope, PlanOptions,
+    ProbeStatus, Recording, SettingsPatch, GAP_CHOICES,
+};
+
+const SERVER_VERSION: &str = "1.0.0";
+
+struct Cache {
+    folder: PathBuf,
+    recordings: Vec<Recording>,
+}
+
+static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+
+fn text_result(text: impl Into<String>) -> Value {
+    json!({ "content": [{ "type": "text", "text": text.into() }] })
+}
+
+fn tool_error(text: impl Into<String>) -> Value {
+    json!({
+        "isError": true,
+        "content": [{ "type": "text", "text": format!("Error: {}", text.into()) }]
+    })
+}
+
+fn success(id: Option<Value>, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id.unwrap_or(Value::Null), "result": result })
+}
+
+fn rpc_error(id: Option<Value>, code: i64, message: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id.unwrap_or(Value::Null),
+        "error": { "code": code, "message": message }
+    })
+}
+
+fn settings_patch(args: &Value) -> SettingsPatch {
+    SettingsPatch {
+        folder: args.get("folder").and_then(Value::as_str).map(str::to_string),
+        gap_minutes: args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32),
+        name_template: args.get("nameTemplate").and_then(Value::as_str).map(str::to_string),
+        numbering: args.get("numbering").and_then(Value::as_str).and_then(|value| match value {
+            "global" => Some(NumberingScope::Global),
+            "session" => Some(NumberingScope::Session),
+            _ => None,
+        }),
+        ffprobe_path: args.get("ffprobePath").and_then(Value::as_str).map(str::to_string),
+    }
+}
+
+fn folder_from_args(args: &Value, explicit: bool) -> Result<PathBuf, String> {
+    let configured = load_settings();
+    if let Some(folder) = args.get("folder").and_then(Value::as_str) {
+        return Ok(PathBuf::from(folder));
+    }
+    if explicit {
+        return Err("A folder path is required.".to_string());
+    }
+    configured.folder.map(PathBuf::from).ok_or_else(|| "No recording folder is configured. Pass folder or set it with takeflow_set_settings.".to_string())
+}
+
+fn load_cache(folder: &Path, ffprobe_path: Option<&str>) -> Result<Cache, String> {
+    {
+        let cache = CACHE.lock().map_err(|_| "cache lock poisoned".to_string())?;
+        if let Some(cached) = cache.as_ref() {
+            if cached.folder == folder {
+                return Ok(Cache { folder: cached.folder.clone(), recordings: cached.recordings.clone() });
+            }
+        }
+    }
+    let result = read_library(folder, ffprobe_path, true, &|_| {})?;
+    let cached = Cache { folder: folder.to_path_buf(), recordings: result.recordings };
+    let mut guard = CACHE.lock().map_err(|_| "cache lock poisoned".to_string())?;
+    *guard = Some(Cache { folder: cached.folder.clone(), recordings: cached.recordings.clone() });
+    Ok(cached)
+}
+
+fn describe_recording(recording: &Recording, index: usize) -> String {
+    let media = recording.media.as_ref();
+    let created = chrono::DateTime::from_timestamp_millis(recording.created_at_ms)
+        .map(|value| value.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let video = media
+        .map(|info| {
+            format!(
+                "{}x{} {} {}fps {}",
+                info.width.map(|value| value.to_string()).unwrap_or_else(|| "?".into()),
+                info.height.map(|value| value.to_string()).unwrap_or_else(|| "?".into()),
+                info.codec.clone().unwrap_or_else(|| "?".into()),
+                format_fps(info.fps),
+                format_duration(info.duration_sec)
+            )
+        })
+        .unwrap_or_else(|| "metadata unavailable".to_string());
+    format!("{}. {} | created {} | {} | {:.1} MB", index, recording.file_name, created, video, recording.size_bytes as f64 / 1_048_576.0)
+}
+
+fn selected_recordings(cache: &Cache, files: &Option<Vec<String>>) -> Result<Vec<Recording>, String> {
+    match files {
+        None => Ok(cache.recordings.clone()),
+        Some(files) if files.is_empty() => Ok(cache.recordings.clone()),
+        Some(files) => {
+            let known: std::collections::HashSet<&str> = cache.recordings.iter().map(|recording| recording.file_name.as_str()).collect();
+            let missing: Vec<&str> = files.iter().map(String::as_str).filter(|name| !known.contains(name)).collect();
+            if !missing.is_empty() {
+                return Err(format!("Not in the folder: {}", missing.join(", ")));
+            }
+            let wanted: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+            Ok(cache.recordings.iter().filter(|recording| wanted.contains(recording.file_name.as_str())).cloned().collect())
+        }
+    }
+}
+
+fn tool_get_settings() -> Value {
+    let settings = load_settings();
+    let probe: ProbeStatus = probe_status(settings.ffprobe_path.as_deref());
+    text_result(format!(
+        "folder: {}\ngapMinutes: {}\nnameTemplate: {}\nnumbering: {}\nffprobe: {}\nconfig: {}",
+        settings.folder.unwrap_or_else(|| "(not set)".to_string()),
+        settings.gap_minutes,
+        settings.name_template,
+        match settings.numbering {
+            NumberingScope::Global => "global",
+            NumberingScope::Session => "session",
+        },
+        match probe.path {
+            Some(path) if probe.available => path,
+            _ => format!("missing ({})", probe.error.unwrap_or_default()),
+        },
+        config_path().to_string_lossy()
+    ))
+}
+
+fn tool_set_settings(args: &Value) -> Value {
+    if let Some(template) = args.get("nameTemplate").and_then(Value::as_str) {
+        if !template.contains("{n}") {
+            return tool_error("nameTemplate must contain {n} so every take stays unique.");
+        }
+    }
+    if let Some(gap) = args.get("gapMinutes").and_then(Value::as_u64) {
+        if !GAP_CHOICES.contains(&(gap as u32)) {
+            return tool_error(format!("gapMinutes must be one of {}.", GAP_CHOICES.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(", ")));
+        }
+    }
+
+    match save_settings(settings_patch(args)) {
+        Ok(settings) => {
+            if let Ok(mut cache) = CACHE.lock() {
+                *cache = None;
+            }
+            text_result(format!(
+                "Saved. folder={} gapMinutes={} template={} numbering={}",
+                settings.folder.unwrap_or_else(|| "(not set)".to_string()),
+                settings.gap_minutes,
+                settings.name_template,
+                match settings.numbering {
+                    NumberingScope::Global => "global",
+                    NumberingScope::Session => "session",
+                }
+            ))
+        }
+        Err(error) => tool_error(error),
+    }
+}
+
+fn tool_scan(args: &Value) -> Value {
+    let settings = load_settings();
+    let folder = match folder_from_args(args, false) {
+        Ok(folder) => folder,
+        Err(error) => return tool_error(error),
+    };
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    if !GAP_CHOICES.contains(&gap) {
+        return tool_error(format!("gapMinutes must be one of {}.", GAP_CHOICES.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(", ")));
+    }
+
+    let result = match read_library(&folder, settings.ffprobe_path.as_deref(), true, &|_| {}) {
+        Ok(result) => result,
+        Err(error) => return tool_error(error),
+    };
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some(Cache { folder: folder.clone(), recordings: result.recordings.clone() });
+    }
+
+    let sessions = group_into_sessions(&result.recordings, gap);
+    let include_recordings = args.get("includeRecordings").and_then(Value::as_bool).unwrap_or(false);
+
+    let mut lines = vec![
+        format!("folder: {}", result.folder),
+        format!("videos: {} ({} non-video entries skipped)", result.recordings.len(), result.skipped_files),
+        format!("sessions: {} (gap {} min)", sessions.len(), gap),
+        format!("ffprobe: {}", result.probe.path.clone().filter(|_| result.probe.available).unwrap_or_else(|| "missing".to_string())),
+    ];
+
+    for session in &sessions {
+        let start = chrono::DateTime::from_timestamp_millis(session.start_ms).map(|value| value.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
+        let end = chrono::DateTime::from_timestamp_millis(session.end_ms).map(|value| value.format("%H:%M:%S").to_string()).unwrap_or_default();
+        lines.push(String::new());
+        lines.push(format!("Session {} | {} -> {} UTC | {} takes", session.index + 1, start, end, session.recordings.len()));
+        if include_recordings {
+            for (index, recording) in session.recordings.iter().enumerate() {
+                lines.push(describe_recording(recording, index + 1));
+            }
+        } else {
+            let first = session.recordings.first().map(|recording| recording.file_name.clone()).unwrap_or_default();
+            let last = session.recordings.last().map(|recording| recording.file_name.clone()).unwrap_or_default();
+            lines.push(if session.recordings.len() > 1 { format!("  {} … {}", first, last) } else { format!("  {}", first) });
+        }
+    }
+
+    text_result(lines.join("\n"))
+}
+
+fn tool_preview(args: &Value) -> Value {
+    let settings = load_settings();
+    let folder = match folder_from_args(args, false) {
+        Ok(folder) => folder,
+        Err(error) => return tool_error(error),
+    };
+    let cache = match load_cache(&folder, settings.ffprobe_path.as_deref()) {
+        Ok(cache) => cache,
+        Err(error) => return tool_error(error),
+    };
+    let files: Option<Vec<String>> =
+        args.get("files").and_then(Value::as_array).map(|values| values.iter().filter_map(|value| value.as_str().map(str::to_string)).collect());
+    let recordings = match selected_recordings(&cache, &files) {
+        Ok(recordings) => recordings,
+        Err(error) => return tool_error(error),
+    };
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    let template = args.get("nameTemplate").and_then(Value::as_str).unwrap_or(&settings.name_template);
+    let numbering = args
+        .get("numbering")
+        .and_then(Value::as_str)
+        .map(|value| if value == "session" { NumberingScope::Session } else { NumberingScope::Global })
+        .unwrap_or(settings.numbering);
+
+    let plan = match preview_plan(&folder, &recordings, &PlanOptions { template, numbering, gap_minutes: gap, only_paths: None }) {
+        Ok(plan) => plan,
+        Err(error) => return tool_error(error),
+    };
+
+    let mut lines: Vec<String> = plan
+        .entries
+        .iter()
+        .map(|entry| {
+            let flag = match entry.conflict {
+                takeflow_core::PlanConflict::None => "ok".to_string(),
+                takeflow_core::PlanConflict::Unchanged => "unchanged".to_string(),
+                other => format!("{:?}{}", other, entry.detail.as_ref().map(|detail| format!(": {}", detail)).unwrap_or_default()).to_lowercase(),
+            };
+            format!("{} -> {} [{}]", entry.from, entry.to, flag)
+        })
+        .collect();
+    lines.push(String::new());
+    lines.push(format!("{} file(s) planned, {} conflict(s), template \"{}\".", plan.entries.len(), plan.conflicts, plan.template));
+    lines.push("Nothing has been renamed yet.".to_string());
+    text_result(lines.join("\n"))
+}
+
+fn tool_rename(args: &Value) -> Value {
+    if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+        return tool_error("Renaming requires confirm: true after the user agrees.");
+    }
+
+    let settings = load_settings();
+    let folder = match folder_from_args(args, false) {
+        Ok(folder) => folder,
+        Err(error) => return tool_error(error),
+    };
+    let cache = match load_cache(&folder, settings.ffprobe_path.as_deref()) {
+        Ok(cache) => cache,
+        Err(error) => return tool_error(error),
+    };
+    let files: Option<Vec<String>> =
+        args.get("files").and_then(Value::as_array).map(|values| values.iter().filter_map(|value| value.as_str().map(str::to_string)).collect());
+    let recordings = match selected_recordings(&cache, &files) {
+        Ok(recordings) => recordings,
+        Err(error) => return tool_error(error),
+    };
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    let template = args.get("nameTemplate").and_then(Value::as_str).unwrap_or(&settings.name_template);
+    let numbering = args
+        .get("numbering")
+        .and_then(Value::as_str)
+        .map(|value| if value == "session" { NumberingScope::Session } else { NumberingScope::Global })
+        .unwrap_or(settings.numbering);
+
+    let only_paths: Vec<String> = recordings.iter().map(|recording| recording.path.clone()).collect();
+    let outcome = rename_with_plan(&folder, &recordings, &PlanOptions { template, numbering, gap_minutes: gap, only_paths: Some(only_paths) }, true);
+
+    match outcome {
+        Ok((plan, report)) => {
+            if let Ok(mut cache) = CACHE.lock() {
+                *cache = None;
+            }
+            let mut lines: Vec<String> = report.renamed.iter().map(|entry| format!("{} -> {}", entry.from, entry.to)).collect();
+            for failure in &report.failed {
+                lines.push(format!("FAILED {}: {}", failure.file_name, failure.error));
+            }
+            lines.push(String::new());
+            lines.push(format!(
+                "{} renamed, {} failed, {} unchanged ({} ms).",
+                report.renamed.len(),
+                report.failed.len(),
+                report.unchanged,
+                report.duration_ms
+            ));
+            lines.push(format!("plan conflicts: {}", plan.conflicts));
+            text_result(lines.join("\n"))
+        }
+        Err(error) => tool_error(error),
+    }
+}
+
+fn tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "takeflow_get_settings",
+            "title": "Get Takeflow settings",
+            "description": "Read the configured OBS recording folder, session gap, name template and ffprobe status.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }),
+        json!({
+            "name": "takeflow_set_settings",
+            "title": "Update Takeflow settings",
+            "description": "Persist the recording folder, session gap (5/10/15/30/45/60/120 minutes), name template such as \"{n} - {fps}fps\", or numbering scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "folder": { "type": "string", "description": "Absolute path to the OBS recording folder." },
+                    "gapMinutes": { "type": "number", "description": "Session gap in minutes: 5, 10, 15, 30, 45, 60 or 120." },
+                    "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session}" },
+                    "numbering": { "type": "string", "enum": ["global", "session"] }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "takeflow_scan",
+            "title": "Scan recordings",
+            "description": "List video files (.mp4 .mkv .mov .avi .webm .m4v) in the recording folder, grouped into sessions by date created and the configured time gap. Read-only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "folder": { "type": "string", "description": "Scan this folder instead of the configured one." },
+                    "gapMinutes": { "type": "number", "description": "Override the session gap for this scan." },
+                    "includeRecordings": { "type": "boolean", "description": "Include every file name (default false)." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "takeflow_preview_rename",
+            "title": "Preview rename",
+            "description": "Show the exact old -> new file names for a template without touching anything. Reports existing-name and duplicate conflicts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "nameTemplate": { "type": "string" },
+                    "numbering": { "type": "string", "enum": ["global", "session"] },
+                    "gapMinutes": { "type": "number" },
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "Only plan these file names." }
+                },
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "takeflow_rename",
+            "title": "Rename recordings",
+            "description": "Rename recordings using temporary filenames so nothing is overwritten. Requires confirm: true and refuses to run while conflicts exist. Video contents are never modified.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "nameTemplate": { "type": "string" },
+                    "numbering": { "type": "string", "enum": ["global", "session"] },
+                    "gapMinutes": { "type": "number" },
+                    "files": { "type": "array", "items": { "type": "string" } },
+                    "confirm": { "type": "boolean", "const": true, "description": "Must be true: the user agreed to this exact rename." }
+                },
+                "required": ["confirm"],
+                "additionalProperties": false
+            }
+        }),
+    ]
+}
+
+fn handle_tool_call(id: Option<Value>, params: &Value) -> Value {
+    let Some(name) = params.get("name").and_then(Value::as_str) else {
+        return rpc_error(id, -32602, "tools/call requires a tool name");
+    };
+    let empty = json!({});
+    let args = params.get("arguments").unwrap_or(&empty);
+
+    let result = match name {
+        "takeflow_get_settings" => tool_get_settings(),
+        "takeflow_set_settings" => tool_set_settings(args),
+        "takeflow_scan" => tool_scan(args),
+        "takeflow_preview_rename" => tool_preview(args),
+        "takeflow_rename" => tool_rename(args),
+        other => return rpc_error(id, -32602, &format!("Unknown tool: {other}")),
+    };
+    success(id, result)
+}
+
+fn main() {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut writer = stdout.lock();
+
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let message: Value = match serde_json::from_str(trimmed) {
+            Ok(message) => message,
+            Err(_) => {
+                let response = rpc_error(None, -32700, "Parse error");
+                let _ = writeln!(writer, "{}", response);
+                let _ = writer.flush();
+                continue;
+            }
+        };
+
+        let id = message.get("id").cloned();
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            continue;
+        };
+        let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+
+        let response = match method {
+            "initialize" => Some(success(
+                id,
+                json!({
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "takeflow", "version": SERVER_VERSION },
+                    "instructions": "Takeflow organizes OBS recordings. Scanning and renaming never modify video contents. Always preview a rename with takeflow_preview_rename, show the user the resulting names, and only call takeflow_rename with confirm: true after they agree."
+                }),
+            )),
+            "notifications/initialized" | "notifications/cancelled" => None,
+            "ping" => Some(success(id, json!({}))),
+            "tools/list" => Some(success(id, json!({ "tools": tool_definitions() }))),
+            "tools/call" => Some(handle_tool_call(id, &params)),
+            other => {
+                if id.is_some() {
+                    Some(rpc_error(id, -32601, &format!("Method not found: {other}")))
+                } else {
+                    None
+                }
+            }
+        };
+
+        if let Some(response) = response {
+            if writeln!(writer, "{}", response).is_err() {
+                break;
+            }
+            let _ = writer.flush();
+        }
+    }
+}

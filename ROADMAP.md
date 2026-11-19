@@ -1,0 +1,39 @@
+# Roadmap
+
+What this file is: the direction, not a promise. Items move when they are
+useful, and anything here can be dropped if it makes the safe path less safe.
+
+## Shipped in 1.0
+
+* Scan a recording folder for video files, with `ffprobe` durations.
+* Group clips into sessions by recording gap rather than filename.
+* Deterministic naming plan, previewed before it is applied.
+* All-or-nothing rename with conflict, duplicate-target and missing-source
+  detection.
+* Native folder and `ffprobe` pickers, rescan, MCP config copy.
+* Custom titlebar with real `backdrop-filter` glass, resize, maximize, minimize.
+* `takeflow-mcp`: scan, plan and rename over stdio for agent workflows.
+* Windows installer (NSIS), release and test builds.
+
+## Next
+
+* Undo the last rename from inside the app, using the plan that was applied.
+* Per-folder naming presets, so two capture folders can use different schemes.
+* Session titles from a sidecar or a marker in the recording, where OBS wrote
+  one.
+* A conflict review step that shows both files before you choose.
+
+## Later, if it earns its place
+
+* Additional platforms. The core is portable; the shell, glass and installer are
+  Windows-first today.
+* A watched folder that offers a plan when new recordings land, without ever
+  renaming on its own.
+* Richer `takeflow-mcp` tools once agent clients commonly support them.
+
+## Not planned
+
+* Cloud upload, accounts or sync. Takeflow is offline by design.
+* Editing, transcoding or trimming media. It organizes files; it does not change
+  their contents.
+* Auto-renaming without approval.

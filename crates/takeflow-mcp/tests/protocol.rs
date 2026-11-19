@@ -1,0 +1,127 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+
+use serde_json::{json, Value};
+
+struct Session {
+    child: Child,
+    stdin: ChildStdin,
+    reader: BufReader<std::process::ChildStdout>,
+}
+
+impl Session {
+    fn start() -> (Session, tempfile::TempDir) {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let recordings = temp.path().join("recordings");
+        fs::create_dir(&recordings).expect("mkdir");
+        fs::write(recordings.join("OBS take one.mp4"), b"one").expect("write");
+        fs::write(recordings.join("OBS take two.mkv"), b"two").expect("write");
+        fs::write(recordings.join("notes.txt"), b"notes").expect("write");
+
+        let mut child = Command::new(env!("CARGO_BIN_EXE_takeflow-mcp"))
+            .env("TAKEFLOW_CONFIG_DIR", temp.path().join("config"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn mcp");
+        let stdin = child.stdin.take().expect("stdin");
+        let stdout = child.stdout.take().expect("stdout");
+        (Session { child, stdin, reader: BufReader::new(stdout) }, temp)
+    }
+
+    fn send(&mut self, message: Value) {
+        writeln!(self.stdin, "{}", message).expect("write request");
+        self.stdin.flush().expect("flush");
+    }
+
+    fn receive(&mut self) -> Value {
+        let mut line = String::new();
+        self.reader.read_line(&mut line).expect("read response");
+        assert!(!line.trim().is_empty(), "server wrote an empty line");
+        serde_json::from_str(line.trim()).unwrap_or_else(|error| panic!("invalid JSON {error}: {line}"))
+    }
+
+    fn request(&mut self, id: i64, method: &str, params: Value) -> Value {
+        self.send(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        self.receive()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn text_of(response: &Value) -> String {
+    response["result"]["content"]
+        .as_array()
+        .map(|parts| parts.iter().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_default()
+}
+
+#[test]
+fn initialize_tools_and_full_rename_flow() {
+    let (mut session, temp) = Session::start();
+    let recordings = temp.path().join("recordings");
+
+    let initialize =
+        session.request(1, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "test", "version": "0" } }));
+    assert_eq!(initialize["result"]["serverInfo"]["name"], "takeflow");
+    assert_eq!(initialize["result"]["protocolVersion"], "2025-06-18");
+    session.send(json!({ "jsonrpc": "2.0", "method": "notifications/initialized", "params": {} }));
+
+    let tools = session.request(2, "tools/list", json!({}));
+    let names: Vec<&str> = tools["result"]["tools"].as_array().expect("tools array").iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert_eq!(names, vec!["takeflow_get_settings", "takeflow_set_settings", "takeflow_scan", "takeflow_preview_rename", "takeflow_rename"]);
+
+    let settings = session.request(
+        3,
+        "tools/call",
+        json!({
+            "name": "takeflow_set_settings",
+            "arguments": {
+                "folder": recordings.to_string_lossy(),
+                "gapMinutes": 15,
+                "nameTemplate": "{n}",
+                "numbering": "global"
+            }
+        }),
+    );
+    assert!(text_of(&settings).contains("Saved."), "{settings}");
+
+    let scan = session.request(4, "tools/call", json!({ "name": "takeflow_scan", "arguments": {} }));
+    let scan_text = text_of(&scan);
+    assert!(scan_text.contains("videos: 2"), "{scan_text}");
+    assert!(scan_text.contains("non-video entries skipped"), "{scan_text}");
+
+    let preview = session.request(5, "tools/call", json!({ "name": "takeflow_preview_rename", "arguments": {} }));
+    let preview_text = text_of(&preview);
+    assert!(preview_text.contains("1.mp4"), "{preview_text}");
+    assert!(preview_text.contains("Nothing has been renamed yet."), "{preview_text}");
+
+    let unconfirmed = session.request(6, "tools/call", json!({ "name": "takeflow_rename", "arguments": {} }));
+    assert_eq!(unconfirmed["result"]["isError"], Value::Bool(true), "{unconfirmed}");
+    assert!(text_of(&unconfirmed).contains("confirm"));
+
+    let renamed = session.request(7, "tools/call", json!({ "name": "takeflow_rename", "arguments": { "confirm": true } }));
+    let renamed_text = text_of(&renamed);
+    assert!(renamed_text.contains("2 renamed"), "{renamed_text}");
+
+    let mut files: Vec<String> = fs::read_dir(&recordings).expect("read dir").flatten().map(|entry| entry.file_name().to_string_lossy().to_string()).collect();
+    files.sort();
+    assert_eq!(files, vec!["1.mp4", "2.mkv", "notes.txt"]);
+    assert_eq!(fs::read(recordings.join("1.mp4")).expect("read"), b"one");
+    assert!(files.iter().all(|name| !name.starts_with(".takeflow-tmp-")), "temporary files left behind: {files:?}");
+}
+
+#[test]
+fn unknown_methods_return_a_jsonrpc_error() {
+    let (mut session, _temp) = Session::start();
+    session.request(1, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} }));
+    let response = session.request(2, "does/not/exist", json!({}));
+    assert_eq!(response["error"]["code"], -32601);
+}

@@ -1,0 +1,26 @@
+Takeflow
+Copyright (c) 2026 ArtCraft Team and the Takeflow contributors
+
+This product is licensed under the MIT license or the Apache License, Version
+2.0, at your option. Copies of both are in LICENSE-MIT and LICENSE-APACHE.
+
+Trademarks and brand
+
+The Takeflow name, the Takeflow icon (apps/takeflow/icons/) and any project
+wordmark are not open source and are not covered by the licenses above. Please
+do not use them for a re-distributed build without saying clearly that it is a
+modified, unofficial build.
+
+Third-party material
+
+Takeflow links third-party Rust crates under their own licenses. None of them
+are modified or vendored into this repository; they are resolved by Cargo from
+crates.io and recorded in Cargo.lock. The per-crate list (crate, version range,
+license) is in ATTRIBUTION.md.
+
+FFmpeg / ffprobe is not bundled with Takeflow. The app uses a copy you point it
+at, and that copy remains under its own license, which you are responsible for
+when you redistribute it.
+
+Nothing in this repository is derived from OBS Studio source code. Takeflow
+reads the files OBS writes; it does not include or link OBS.

@@ -1,0 +1,59 @@
+# Architecture
+
+One sentence: the shell asks the core what the folder looks like, the core
+proposes a plan, and only an approved plan is applied — atomically.
+
+## Layers
+
+| Layer | Location | Owns |
+| --- | --- | --- |
+| UI | `apps/takeflow/ui` | Rendering, keyboard, window chrome. No decisions. |
+| Shell | `apps/takeflow/src/main.rs` | Tauri commands and window actions, native pickers, config path |
+| Core | `crates/takeflow-core` | Everything that can be wrong: scan, sessions, naming, plan, rename |
+| Agent surface | `crates/takeflow-mcp` | The same core over MCP/stdio |
+
+The UI is embedded with `frontendDist: "ui"` and `withGlobalTauri: true`, so
+`__TAURI__` is available without a bundler. `cargo build` is the app build.
+
+## The flow
+
+```
+folder ──scan──> clips ──group──> sessions ──name──> plan ──apply──> renamed files
+                   │                                             │
+                ffprobe                                    preflight (all files)
+```
+
+1. **Scan** (`scan.rs`) walks the folder (not recursively by default), keeps
+   known video extensions, and asks `ffprobe` for durations — one process per
+   file, with a timeout, and a missing `ffprobe` degrades rather than fails.
+2. **Sessions** (`sessions.rs`) sorts clips by modification time and starts a new
+   session when the gap exceeds the configured threshold. Filenames are never
+   the grouping signal, so a manual rename does not split a run.
+3. **Naming** (`naming.rs`) renders the pattern: date, session index, clip index
+   within the session, optional title, original extension. It is pure — same
+   input, same output.
+4. **Plan** (`plan.rs`) pairs every clip with its target name and detects
+   conflicts up front: target already exists, two clips mapping to the same
+   target, an empty rendered name, or a name that is invalid on Windows.
+5. **Rename** (`rename.rs`) refuses to start unless the plan is complete and
+   clean, checks that every source still exists, and applies the renames. A
+   failure part-way through leaves a report the caller can use; no silent
+   partial success is reported as success.
+6. **Settings** (`settings.rs`) persists the folder, pattern, gap threshold and
+   `ffprobe` path as JSON under the config directory
+   (`TAKEFLOW_CONFIG_DIR` overrides it).
+
+## Why the split matters
+
+Every rule that protects a user's files is a pure function or a single
+preflight pass in the core, which is why the tests are there and not in the UI.
+The shell has no branch that can decide to rename a file on its own, and the UI
+cannot construct a rename that the core has not already planned.
+
+## Tests
+
+`crates/takeflow-core/tests/` covers naming, scanning, session grouping,
+settings and rename safety (conflicts, duplicates, missing sources, partial
+application). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
+shapes. `scripts/test.mjs` runs `cargo test --workspace --all-targets` and fails
+if zero tests execute.

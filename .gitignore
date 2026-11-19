@@ -1,0 +1,33 @@
+# Rust / Cargo build output
+target/
+rust/target/
+*.pdb
+
+# Node tooling (test runner only - no app build uses Node)
+node_modules/
+
+# Bundled app output and installers
+dist/
+out/
+release/
+apps/takeflow/binaries/
+apps/takeflow/gen/
+packaging/windows/*.exe
+.setup/
+
+# Local app state and scratch folders
+.freebuff/
+.cloud-attachments/
+
+# Logs
+*.log
+
+# OS noise
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Local secrets / env files
+.env
+.env.*
+!.env.example
