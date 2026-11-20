@@ -40,7 +40,11 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    clean, checks that every source still exists, and applies the renames. A
    failure part-way through leaves a report the caller can use; no silent
    partial success is reported as success.
-6. **Settings** (`settings.rs`) persists the folder, pattern, gap threshold and
+6. **Undo** (`undo.rs`) records the pairs a rename actually moved and can put
+   those names back. It keeps the same preflight: every renamed file must still
+   be there and no original name may have been taken again, or nothing moves.
+   A finished undo drops the record, so it cannot be applied twice.
+7. **Settings** (`settings.rs`) persists the folder, pattern, gap threshold and
    `ffprobe` path as JSON under the config directory
    (`TAKEFLOW_CONFIG_DIR` overrides it).
 

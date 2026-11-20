@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use takeflow_core::{apply_rename_plan, PlanConflict, PlanEntry};
+use takeflow_core::{apply_rename_plan, load_undo_from, save_undo_to, undo_from, PlanConflict, PlanEntry, RenameReport};
 
 fn temp_dir() -> tempfile::TempDir {
     tempfile::tempdir().expect("temp dir")
@@ -216,4 +216,128 @@ fn plan_uses_absolute_paths_inside_the_folder() {
     let temp = temp_dir();
     let dir: PathBuf = temp.path().to_path_buf();
     assert!(dir.is_absolute());
+}
+
+fn rename_two(dir: &Path) -> RenameReport {
+    apply_rename_plan(&[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "2 - 30fps.mp4")], true).expect("rename")
+}
+
+#[test]
+fn undo_restores_the_original_names_and_bytes() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    let store = temp_dir();
+    let record = store.path().join("last-rename.json");
+
+    write(dir, "a.mp4", "CONTENT-A");
+    write(dir, "b.mp4", "CONTENT-B");
+    let renamed = rename_two(dir);
+    save_undo_to(&record, dir, &renamed).expect("record");
+
+    let report = undo_from(&record, true).expect("undo");
+
+    assert_eq!(report.renamed.len(), 2);
+    assert!(report.failed.is_empty());
+    assert_eq!(names(dir), vec!["a.mp4", "b.mp4"]);
+    assert_eq!(read(dir, "a.mp4"), "CONTENT-A");
+    assert_eq!(read(dir, "b.mp4"), "CONTENT-B");
+    assert!(leftovers(dir).is_empty());
+    assert!(load_undo_from(&record).is_none(), "a finished undo must not be repeatable");
+}
+
+#[test]
+fn undo_is_refused_when_an_original_name_is_taken_again() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    let store = temp_dir();
+    let record = store.path().join("last-rename.json");
+
+    write(dir, "a.mp4", "CONTENT-A");
+    write(dir, "b.mp4", "CONTENT-B");
+    let renamed = rename_two(dir);
+    save_undo_to(&record, dir, &renamed).expect("record");
+
+    // Something else grabbed the old name while the new one was in place.
+    write(dir, "a.mp4", "SOMETHING-ELSE");
+
+    let outcome = undo_from(&record, true);
+
+    assert!(outcome.is_err(), "a taken name must abort the undo");
+    assert!(outcome.unwrap_err().contains("taken again"));
+    assert_eq!(read(dir, "a.mp4"), "SOMETHING-ELSE");
+    assert_eq!(read(dir, "1 - 60fps.mp4"), "CONTENT-A");
+    assert_eq!(read(dir, "2 - 30fps.mp4"), "CONTENT-B");
+    assert!(leftovers(dir).is_empty());
+    assert!(load_undo_from(&record).is_some(), "a refused undo keeps its record");
+}
+
+#[test]
+fn undo_is_refused_when_a_renamed_file_is_gone() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    let store = temp_dir();
+    let record = store.path().join("last-rename.json");
+
+    write(dir, "a.mp4", "CONTENT-A");
+    write(dir, "b.mp4", "CONTENT-B");
+    let renamed = rename_two(dir);
+    save_undo_to(&record, dir, &renamed).expect("record");
+
+    fs::remove_file(dir.join("1 - 60fps.mp4")).expect("remove fixture");
+
+    let outcome = undo_from(&record, true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("no longer in the folder"));
+    assert!(dir.join("2 - 30fps.mp4").is_file(), "nothing may move when one file is missing");
+    assert!(!dir.join("b.mp4").is_file());
+    assert!(leftovers(dir).is_empty());
+}
+
+#[test]
+fn undo_without_a_record_is_an_error() {
+    let store = temp_dir();
+    let record = store.path().join("last-rename.json");
+
+    let outcome = undo_from(&record, true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("no rename to undo"));
+}
+
+#[test]
+fn undo_requires_confirmation() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    let store = temp_dir();
+    let record = store.path().join("last-rename.json");
+
+    write(dir, "a.mp4", "CONTENT-A");
+    write(dir, "b.mp4", "CONTENT-B");
+    let renamed = rename_two(dir);
+    save_undo_to(&record, dir, &renamed).expect("record");
+
+    assert!(undo_from(&record, false).is_err());
+    assert_eq!(names(dir), vec!["1 - 60fps.mp4", "2 - 30fps.mp4"]);
+    assert!(load_undo_from(&record).is_some());
+}
+
+#[test]
+fn a_rename_that_moved_nothing_keeps_the_previous_record() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    let store = temp_dir();
+    let record = store.path().join("last-rename.json");
+
+    write(dir, "a.mp4", "CONTENT-A");
+    write(dir, "b.mp4", "CONTENT-B");
+    let renamed = rename_two(dir);
+    save_undo_to(&record, dir, &renamed).expect("record");
+
+    // A plan where every target already matches: nothing moves, so the record
+    // must still describe the rename that did.
+    let empty = apply_rename_plan(&[entry(dir, "a.mp4", "a.mp4", PlanConflict::Unchanged, ".mp4")], true).expect("no-op");
+    save_undo_to(&record, dir, &empty).expect("no-op record");
+
+    assert_eq!(load_undo_from(&record).expect("record").pairs.len(), 2);
 }

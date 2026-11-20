@@ -21,13 +21,33 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     }
     if let Some(report) = library.report.clone() {
         let failed = report.failed.len();
-        let title = format!("{} renamed · {failed} failed", report.renamed.len());
+        let title = if library.report_is_undo {
+            format!("{} restored · {failed} failed", report.renamed.len())
+        } else {
+            format!("{} renamed · {failed} failed", report.renamed.len())
+        };
         let detail = match report.failed.first() {
             Some(failure) => format!("Finished in {} ms · {}", report.duration_ms, failure.error),
             None => format!("Finished in {} ms · original names are preserved for anything that failed.", report.duration_ms),
         };
         ui.add_space(6.0);
-        theme::banner(ui, &title, &detail, if failed > 0 { theme::WARN } else { theme::OK });
+        let undo = library.can_undo();
+        if theme::banner_action(ui, &title, &detail, if failed > 0 { theme::WARN } else { theme::OK }, if undo { Some("Undo") } else { None }, undo) {
+            library.request_undo();
+        }
+    } else if library.can_undo() {
+        // The dialog is gone, but the rename that just happened can still be undone.
+        let count = library.undo.as_ref().map(|record| record.pairs.len()).unwrap_or(0);
+        let detail = format!(
+            "{} file{} back to the name{} before.",
+            count,
+            if count == 1 { " goes" } else { "s go" },
+            if count == 1 { " it had" } else { "s they had" }
+        );
+        ui.add_space(6.0);
+        if theme::banner_action(ui, "The last rename can be undone", &detail, theme::MUTED, Some("Undo"), true) {
+            library.request_undo();
+        }
     }
 
     ui.add_space(4.0);

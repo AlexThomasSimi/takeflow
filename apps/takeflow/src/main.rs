@@ -181,6 +181,7 @@ impl eframe::App for Takeflow {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
         modal::show(&ctx, &mut self.library, screen);
+        modal::show_undo(&ctx, &mut self.library, screen);
     }
 }
 

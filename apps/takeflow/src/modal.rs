@@ -75,6 +75,66 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect) {
 
 fn card(ui: &mut Ui, library: &mut Library) -> Action {
     let view = view(library);
+    render(ui, &view)
+}
+
+/// The undo card: same frame and rows as the rename dialog, over the pairs the
+/// last rename recorded rather than a fresh plan.
+pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect) {
+    if !library.undo_confirm {
+        return;
+    }
+
+    egui::Area::new(Id::unique("undo-dim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha(150));
+    });
+
+    let mut action = egui::Area::new(Id::unique("undo-card"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ctx, |ui| render(ui, &undo_view(library)))
+        .inner;
+
+    if matches!(action, Action::None) {
+        let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
+        if escape {
+            action = Action::Dismiss;
+        } else if enter {
+            action = Action::Confirm;
+        }
+    }
+
+    match action {
+        Action::Confirm => library.confirm_undo(),
+        Action::Dismiss => library.dismiss_undo(),
+        Action::None => {}
+    }
+}
+
+fn undo_view(library: &Library) -> View {
+    let record = library.undo.as_ref().expect("checked by show_undo");
+    let count = record.pairs.len();
+    let folder = std::path::Path::new(&record.folder).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+
+    let rows = record.pairs.iter().take(5).map(|pair| Row { from: pair.to.clone(), to: pair.from.clone(), conflict: false }).collect();
+    let more = if count > 5 { Some(format!("and {} more…", count - 5)) } else { None };
+
+    View {
+        title: format!("Undo {count} rename{}?", if count == 1 { "" } else { "s" }),
+        sub: format!("{} · the names these files had before the last rename", folder),
+        banner: None,
+        rows,
+        more,
+        confirm: (format!("Undo {count} file{}", if count == 1 { "" } else { "s" }), true),
+        cancel: Some(("Keep names".to_string(), true)),
+        note: "Only names change. If one of the original names has been taken again, or a renamed file is gone, the undo stops before the first file moves."
+            .to_string(),
+        finished: false,
+    }
+}
+
+fn render(ui: &mut Ui, view: &View) -> Action {
     let mut action = Action::None;
 
     ui.set_width(WIDTH);

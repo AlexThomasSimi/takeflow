@@ -11,6 +11,7 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 * All-or-nothing rename with conflict, duplicate-target and missing-source
   detection.
 * Native folder and `ffprobe` pickers, rescan, MCP config copy, data-folder shortcut.
+* Undo the last rename from inside the app, using the record of what actually moved.
 * Custom titlebar drawn in Rust, with real glass: aurora and blur shaders in the window and the
   platform acrylic behind it, plus resize, maximize and minimize.
 * `takeflow-mcp`: scan, plan and rename over stdio for agent workflows.
@@ -18,7 +19,6 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 
 ## Next
 
-* Undo the last rename from inside the app, using the plan that was applied.
 * Per-folder naming presets, so two capture folders can use different schemes.
 * Session titles from a sidecar or a marker in the recording, where OBS wrote
   one.

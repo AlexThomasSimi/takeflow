@@ -341,12 +341,20 @@ pub fn code_block(ui: &mut Ui, text: &str) {
 
 /// A `.banner` for preview errors and scan failures.
 pub fn banner(ui: &mut Ui, title: &str, detail: &str, tone: Color32) {
+    banner_action(ui, title, detail, tone, None, false);
+}
+
+/// A banner with an optional button on the right, which is how the report
+/// card offers to undo the rename it is reporting. Returns whether the button
+/// was clicked.
+pub fn banner_action(ui: &mut Ui, title: &str, detail: &str, tone: Color32, action: Option<&str>, enabled: bool) -> bool {
     let width = ui.available_width();
     let pad = 12.0;
     let detail_font = FontId::proportional(11.0);
+    let action_room = action.map(|_| 90.0).unwrap_or(0.0);
     let mut job = egui::text::LayoutJob::default();
     job.append(detail, 0.0, egui::TextFormat { font_id: detail_font.clone(), color: MUTED, line_height: Some(15.0), ..Default::default() });
-    job.wrap = egui::text::TextWrapping { max_width: width - pad * 2.0, max_rows: usize::MAX, break_anywhere: true, overflow_character: None };
+    job.wrap = egui::text::TextWrapping { max_width: width - pad * 2.0 - action_room, max_rows: usize::MAX, break_anywhere: true, overflow_character: None };
     let detail_galley = ui.painter().layout_job(job);
 
     let title_galley = ui.painter().layout_no_wrap(title.to_owned(), FontId::proportional(11.5), tone);
@@ -358,4 +366,10 @@ pub fn banner(ui: &mut Ui, title: &str, detail: &str, tone: Color32) {
 
     painter.galley(pos2(rect.left() + pad, rect.top() + pad - 4.0), title_galley.clone(), tone);
     painter.galley(pos2(rect.left() + pad, rect.top() + pad - 4.0 + title_galley.size().y + 1.0), detail_galley, MUTED);
+
+    let mut clicked = false;
+    if let (Some(label), true) = (action, enabled) {
+        clicked = button_at(ui, pos2(rect.right() - pad - 30.0, rect.center().y), label, Kind::Ghost, true);
+    }
+    clicked
 }

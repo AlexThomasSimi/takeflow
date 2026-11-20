@@ -13,8 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    group_into_sessions, load_settings, preview_plan, probe_status, read_library, rename_with_plan, save_settings, NumberingScope, PlanConflict, PlanOptions,
-    ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch,
+    group_into_sessions, load_settings, load_undo_from, preview_plan, probe_status, read_library, rename_with_plan, save_settings, save_undo_to,
+    undo_last_rename, undo_path, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult,
+    Session, Settings, SettingsPatch, UndoRecord,
 };
 
 enum ScanMessage {
@@ -84,8 +85,14 @@ pub struct Library {
     pub rename: Option<RenameFlow>,
     /// The banner under the toolbar, which stays after the dialog is dismissed.
     pub report: Option<RenameReport>,
+    /// Whether `report` describes an undo rather than a rename.
+    pub report_is_undo: bool,
     pub mcp_open: bool,
     pub mcp_snippet: Option<String>,
+    /// The rename that can still be undone, as recorded on disk.
+    pub undo: Option<UndoRecord>,
+    /// The "Undo the last rename?" card is open.
+    pub undo_confirm: bool,
 
     scan: Option<Receiver<ScanMessage>>,
     rename_rx: Option<Receiver<Result<(RenamePlan, RenameReport), String>>>,
@@ -116,8 +123,11 @@ impl Library {
             toast: None,
             rename: None,
             report: None,
+            report_is_undo: false,
             mcp_open: false,
             mcp_snippet: None,
+            undo: load_undo_from(&undo_path()),
+            undo_confirm: false,
             scan: None,
             rename_rx: None,
             sessions_dirty: true,
@@ -247,12 +257,20 @@ impl Library {
                     flow.running = false;
                     flow.report = Some(report.clone());
                 }
-                self.report = Some(report);
+                self.report = Some(report.clone());
+                self.report_is_undo = false;
                 self.selected.clear();
                 self.toast = Some(Toast::new(
                     if failed > 0 { format!("Renamed {renamed} file(s), {failed} failed.") } else { format!("Renamed {renamed} file(s).") },
                     failed > 0,
                 ));
+                // Record what actually moved, so the window can offer the way back.
+                if let Some(folder) = self.folder.clone() {
+                    if let Err(error) = save_undo_to(&undo_path(), Path::new(&folder), &report) {
+                        self.toast = Some(Toast::new(format!("Rename done, but undo was not recorded: {error}"), true));
+                    }
+                }
+                self.undo = load_undo_from(&undo_path());
                 self.start_scan();
                 true
             }
@@ -313,6 +331,7 @@ impl Library {
         self.folder = Some(path);
         self.selected.clear();
         self.report = None;
+        self.report_is_undo = false;
         self.plan = None;
         self.plan_error = None;
         self.start_scan();
@@ -454,6 +473,45 @@ impl Library {
     pub fn dismiss_rename(&mut self) {
         if self.rename.as_ref().is_some_and(|flow| !flow.running) {
             self.rename = None;
+        }
+    }
+
+    /// Only offer undo for the folder the record was written in.
+    pub fn can_undo(&self) -> bool {
+        self.undo.as_ref().is_some_and(|record| self.folder.as_deref() == Some(record.folder.as_str()))
+    }
+
+    /// The record is the same one core wrote, so the card counts its pairs.
+    pub fn request_undo(&mut self) {
+        if self.can_undo() && self.rename.is_none() {
+            self.undo_confirm = true;
+        }
+    }
+
+    pub fn dismiss_undo(&mut self) {
+        self.undo_confirm = false;
+    }
+
+    /// Restores the recorded names through core, then rescans like a rename does.
+    pub fn confirm_undo(&mut self) {
+        self.undo_confirm = false;
+        match undo_last_rename(true) {
+            Ok(report) => {
+                let (restored, failed) = (report.renamed.len(), report.failed.len());
+                self.report = Some(report);
+                self.report_is_undo = true;
+                self.undo = load_undo_from(&undo_path());
+                self.selected.clear();
+                self.toast = Some(Toast::new(
+                    if failed > 0 { format!("Restored {restored} name(s), {failed} failed.") } else { format!("Restored {restored} original name(s).") },
+                    failed > 0,
+                ));
+                self.start_scan();
+            }
+            Err(error) => {
+                self.undo = load_undo_from(&undo_path());
+                self.toast = Some(Toast::new(error, true));
+            }
         }
     }
 
