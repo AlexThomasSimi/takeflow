@@ -19,6 +19,16 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         ui.add_space(6.0);
         theme::banner(ui, "Preview unavailable", &error, theme::BAD);
     }
+    if let Some(report) = library.report.clone() {
+        let failed = report.failed.len();
+        let title = format!("{} renamed · {failed} failed", report.renamed.len());
+        let detail = match report.failed.first() {
+            Some(failure) => format!("Finished in {} ms · {}", report.duration_ms, failure.error),
+            None => format!("Finished in {} ms · original names are preserved for anything that failed.", report.duration_ms),
+        };
+        ui.add_space(6.0);
+        theme::banner(ui, &title, &detail, if failed > 0 { theme::WARN } else { theme::OK });
+    }
 
     ui.add_space(4.0);
     egui::ScrollArea::vertical().id_salt("takeflow-library").auto_shrink([false; 2]).show(ui, |ui| {
@@ -72,19 +82,29 @@ fn toolbar(ui: &mut Ui, library: &mut Library) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     let box_rect = Rect::from_min_size(pos2(rect.left() + 2.0, rect.center().y - 7.5), vec2(15.0, 15.0));
 
-    if total > 0 && theme::checkbox_at(ui, box_rect, all, "select-all") {
+    if total > 0 && theme::checkbox_at(ui, box_rect, all, chosen > 0 && !all, "select-all") {
         library.select_all();
     }
 
-    let painter = ui.painter();
+    let painter = ui.painter().clone();
     let label = if chosen > 0 { format!("{chosen} selected") } else { "Select all".to_string() };
     let galley = painter.layout_no_wrap(label, FontId::proportional(11.5), theme::MUTED);
     painter.galley(pos2(box_rect.right() + 8.0, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::MUTED);
 
+    // `#clear-selection`: only there while something is selected.
+    let mut cursor = box_rect.right() + 8.0 + galley.size().x + 8.0;
+    if chosen > 0 {
+        let clear = Rect::from_center_size(pos2(cursor + 21.0, rect.center().y), vec2(42.0, 24.0));
+        if theme::button_at(ui, clear.center(), "Clear", theme::Kind::Ghost, true) {
+            library.selected.clear();
+        }
+        cursor = clear.right() + 10.0;
+    }
+
     if library.skipped > 0 {
         let text = format!("{} non-video file{} ignored", library.skipped, if library.skipped == 1 { "" } else { "s" });
         let galley = painter.layout_no_wrap(text, FontId::proportional(10.5), theme::FAINT);
-        painter.galley(pos2(box_rect.right() + 8.0 + galley.size().x + 12.0, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::FAINT);
+        painter.galley(pos2(cursor, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::FAINT);
     }
 
     // `.toolbar-actions`: rename the selection, or everything in the folder.
@@ -175,7 +195,7 @@ fn session_card(
         let (header, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
         let box_rect = Rect::from_min_size(pos2(header.left() + 12.0, header.center().y - 7.5), vec2(15.0, 15.0));
         let id = ui.scope_id().with(("session", session.index));
-        if theme::checkbox_at(ui, box_rect, all_selected, id) {
+        if theme::checkbox_at(ui, box_rect, all_selected, false, id) {
             for recording in &session.recordings {
                 actions.push((recording.path.clone(), !all_selected));
             }

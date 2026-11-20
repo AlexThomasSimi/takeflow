@@ -267,9 +267,9 @@ pub fn paint_checkbox(painter: &Painter, rect: Rect, checked: bool, indeterminat
 }
 
 /// A checkbox at a known rectangle; the response is separate from any row click.
-pub fn checkbox_at(ui: &mut Ui, rect: Rect, checked: bool, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
+pub fn checkbox_at(ui: &mut Ui, rect: Rect, checked: bool, indeterminate: bool, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-    paint_checkbox(ui.painter(), rect, checked, false);
+    paint_checkbox(ui.painter(), rect, checked, indeterminate);
     response.clicked()
 }
 
@@ -310,6 +310,33 @@ pub fn folder_block(ui: &mut Ui, title: &str, path: &str) -> bool {
     painter.galley(pos2(inner.left(), inner.top() + title_galley.size().y + 2.0), path_galley, FAINT);
 
     response.clicked()
+}
+
+/// `pre.code`: a dark monospace block, wrapped and scrollable past 128px, which
+/// is what `max-height: 128px; overflow: auto` does in the CSS.
+pub fn code_block(ui: &mut Ui, text: &str) {
+    let width = ui.available_width();
+    let pad = 8.0;
+
+    let mut job = egui::text::LayoutJob::default();
+    job.append(text, 0.0, egui::TextFormat { font_id: FontId::monospace(9.5), color: MUTED, line_height: Some(13.0), ..Default::default() });
+    job.wrap = egui::text::TextWrapping { max_width: (width - pad * 2.0).max(1.0), max_rows: usize::MAX, break_anywhere: true, overflow_character: None };
+    let height = (ui.painter().layout_job(job).size().y + pad * 2.0).min(128.0);
+
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(8), Color32::from_rgba_unmultiplied(4, 8, 14, 184));
+
+    let inner = rect.shrink(pad);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    egui::ScrollArea::vertical().id_salt("takeflow-code").auto_shrink([false; 2]).show(&mut child, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+        let mut job = egui::text::LayoutJob::default();
+        job.append(text, 0.0, egui::TextFormat { font_id: FontId::monospace(9.5), color: MUTED, line_height: Some(13.0), ..Default::default() });
+        job.wrap = egui::text::TextWrapping { max_width: inner.width(), max_rows: usize::MAX, break_anywhere: true, overflow_character: None };
+        let galley = ui.painter().layout_job(job);
+        let (row, _) = ui.allocate_exact_size(vec2(inner.width(), galley.size().y), Sense::hover());
+        ui.painter().galley(row.left_top(), galley, MUTED);
+    });
 }
 
 /// A `.banner` for preview errors and scan failures.

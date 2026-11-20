@@ -82,6 +82,10 @@ pub struct Library {
     pub probed: usize,
     pub toast: Option<Toast>,
     pub rename: Option<RenameFlow>,
+    /// The banner under the toolbar, which stays after the dialog is dismissed.
+    pub report: Option<RenameReport>,
+    pub mcp_open: bool,
+    pub mcp_snippet: Option<String>,
 
     scan: Option<Receiver<ScanMessage>>,
     rename_rx: Option<Receiver<Result<(RenamePlan, RenameReport), String>>>,
@@ -111,6 +115,9 @@ impl Library {
             probed: 0,
             toast: None,
             rename: None,
+            report: None,
+            mcp_open: false,
+            mcp_snippet: None,
             scan: None,
             rename_rx: None,
             sessions_dirty: true,
@@ -238,8 +245,9 @@ impl Library {
                 let (renamed, failed) = (report.renamed.len(), report.failed.len());
                 if let Some(flow) = self.rename.as_mut() {
                     flow.running = false;
-                    flow.report = Some(report);
+                    flow.report = Some(report.clone());
                 }
+                self.report = Some(report);
                 self.selected.clear();
                 self.toast = Some(Toast::new(
                     if failed > 0 { format!("Renamed {renamed} file(s), {failed} failed.") } else { format!("Renamed {renamed} file(s).") },
@@ -304,9 +312,32 @@ impl Library {
         self.persist(SettingsPatch { folder: Some(path.clone()), ..Default::default() });
         self.folder = Some(path);
         self.selected.clear();
+        self.report = None;
         self.plan = None;
         self.plan_error = None;
         self.start_scan();
+    }
+
+    /// A one-line message, the same toast the Tauri app shows after a copy.
+    pub fn notice(&mut self, text: impl Into<String>, bad: bool) {
+        self.toast = Some(Toast::new(text, bad));
+    }
+
+    /// Builds the MCP client config on first open, like `toggleMcp` in app.js.
+    pub fn toggle_mcp(&mut self) {
+        self.mcp_open = !self.mcp_open;
+        if self.mcp_open && self.mcp_snippet.is_none() {
+            self.mcp_snippet = Some(mcp_snippet());
+        }
+    }
+
+    /// `open_data_folder`: the config directory, so the settings file is reachable.
+    pub fn open_data_folder(&mut self) {
+        let path = takeflow_core::config_dir();
+        match std::fs::create_dir_all(&path).and_then(|()| shell_open(&path)) {
+            Ok(()) => {}
+            Err(error) => self.toast = Some(Toast::new(format!("Could not open {}: {error}", path.display()), true)),
+        }
     }
 
     pub fn use_ffprobe(&mut self, path: String) {
@@ -433,4 +464,51 @@ impl Library {
             self.selected = self.recordings.iter().map(|recording| recording.path.clone()).collect();
         }
     }
+}
+
+/// The snippet `mcp_snippet` builds in the Tauri app: the MCP server executable
+/// that ships beside this one, pointed at the same config directory.
+fn mcp_snippet() -> String {
+    let directory = std::env::current_exe().ok().and_then(|path| path.parent().map(Path::to_path_buf)).unwrap_or_default();
+    let command = directory.join(if cfg!(windows) { "takeflow-mcp.exe" } else { "takeflow-mcp" });
+    let data = takeflow_core::config_dir();
+    format!(
+        "{{\n  \"mcpServers\": {{\n    \"takeflow\": {{\n      \"command\": {},\n      \"args\": [],\n      \"env\": {{\n        \"TAKEFLOW_CONFIG_DIR\": {}\n      }}\n    }}\n  }}\n}}",
+        json_string(&command.to_string_lossy()),
+        json_string(&data.to_string_lossy()),
+    )
+}
+
+/// Only what a Windows or POSIX path can contain needs escaping here.
+fn json_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => escaped.push_str("\\\""),
+            '\\' => escaped.push_str("\\\\"),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            other if (other as u32) < 0x20 => escaped.push_str(&format!("\\u{:04x}", other as u32)),
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
+#[cfg(windows)]
+fn shell_open(path: &Path) -> std::io::Result<()> {
+    std::process::Command::new("explorer").arg(path).spawn().map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+fn shell_open(path: &Path) -> std::io::Result<()> {
+    std::process::Command::new("open").arg(path).spawn().map(|_| ())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn shell_open(path: &Path) -> std::io::Result<()> {
+    std::process::Command::new("xdg-open").arg(path).spawn().map(|_| ())
 }

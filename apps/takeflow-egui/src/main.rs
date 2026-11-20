@@ -9,7 +9,8 @@
 //! What this window does: scan a folder through core, group takes into sessions,
 //! preview the rename plan, execute it after an explicit confirmation, and
 //! remember the folder, gap and template in the same config file as the Tauri
-//! app. The MCP card is the one panel still missing.
+//! app, and show the MCP client config for `takeflow-mcp`. Every panel and every
+//! command `apps/takeflow/ui/app.js` uses now has a Rust counterpart here.
 
 mod backdrop;
 mod format;

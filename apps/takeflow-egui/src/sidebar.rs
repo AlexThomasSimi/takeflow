@@ -1,11 +1,11 @@
 //! The sidebar from `apps/takeflow/ui/index.html`: recording folder, session gap,
-//! name template and the ffprobe status, as glass cards.
+//! name template, the ffprobe status and the automation (MCP) card, as glass
+//! cards.
 //!
-//! The automation (MCP) card is the one panel left out of this pass: it shows a
-//! client config snippet rather than library state, and the endpoint itself lives
-//! in `takeflow-mcp`, not core.
+//! The automation card is collapsed by default and shows the client config for
+//! `takeflow-mcp`, the server that ships beside this executable.
 
-use eframe::egui::{self, vec2, Align, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Ui};
 use takeflow_core::{NumberingScope, GAP_CHOICES};
 
 use crate::format;
@@ -23,6 +23,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, backdrop: &str) {
         gap_card(ui, library);
         template_card(ui, library);
         probe_card(ui, library);
+        mcp_card(ui, library);
         footer(ui, backdrop);
     });
 }
@@ -167,6 +168,57 @@ fn probe_card(ui: &mut Ui, library: &mut Library) {
                 library.use_ffprobe(picked);
             }
         }
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn mcp_card(ui: &mut Ui, library: &mut Library) {
+    let outer = theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+
+        // `.section-toggle`: the whole row is the button, with a + / − on the right.
+        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::click());
+        let painter = ui.painter();
+        let color = if response.hovered() { theme::INK } else { theme::MUTED };
+        let label = painter.layout_no_wrap("Automation endpoint".to_owned(), FontId::proportional(12.0), color);
+        painter.galley(pos2(rect.left(), rect.center().y - label.size().y / 2.0), label, color);
+        let sign = painter.layout_no_wrap(if library.mcp_open { "−" } else { "+" }.to_owned(), FontId::proportional(12.0), color);
+        painter.galley(pos2(rect.right() - sign.size().x, rect.center().y - sign.size().y / 2.0), sign, color);
+        if response.clicked() {
+            library.toggle_mcp();
+        }
+
+        if !library.mcp_open {
+            return;
+        }
+
+        ui.add_space(9.0);
+        theme::paragraph(
+            ui,
+            "Add Takeflow to any MCP client (Claude Desktop, Cursor, VS Code) to scan, preview and rename with the same safety rules.",
+            FontId::proportional(11.0),
+            theme::MUTED,
+            16.0,
+        );
+
+        ui.add_space(8.0);
+        theme::code_block(ui, library.mcp_snippet.as_deref().unwrap_or("…"));
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if theme::button(ui, "Copy config", theme::Kind::Ghost, true, true) {
+                if let Some(snippet) = library.mcp_snippet.clone() {
+                    ui.ctx().copy_text(snippet);
+                    library.notice("MCP config copied.", false);
+                }
+            }
+            if theme::button(ui, "Open data folder", theme::Kind::Ghost, true, true) {
+                library.open_data_folder();
+            }
+        });
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);

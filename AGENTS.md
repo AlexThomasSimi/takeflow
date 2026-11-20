@@ -52,7 +52,10 @@ dev server and no Vite.
 4. **No npm, bundler or server in the app build path.** `package.json` exists
    only to expose `npm test`.
 5. **Offline.** No network calls, no telemetry, no updater, no account.
-6. **Do not commit build output.** `target/`, `dist/`, `release/`, installers and
+6. **The Tauri UI is frozen.** `apps/takeflow/ui/` is kept as the reference the
+   `apps/takeflow-egui/` window was ported from: new behaviour lands in the egui
+   app and is described in `crates/takeflow-core`, not in `app.js`.
+7. **Do not commit build output.** `target/`, `dist/`, `release/`, installers and
    `apps/takeflow/{binaries,gen}` are ignored; keep it that way.
 
 ## Before you finish
