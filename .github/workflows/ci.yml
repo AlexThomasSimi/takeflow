@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
-    name: build and test (windows)
+  windows:
+    name: windows (app + tests)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,3 +35,30 @@ jobs:
 
       - name: Build app
         run: cargo build --release -p takeflow
+
+  # The Tauri shell is Windows-only; the egui prototype is meant to run
+  # everywhere, so compile and test it on the platforms we cannot reach by hand.
+  unix:
+    name: ${{ matrix.os }} (core + egui)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test core
+        run: cargo test -p takeflow-core --all-targets
+
+      - name: Check egui app
+        run: cargo check -p takeflow-egui --all-targets
+
+      - name: Build egui app
+        run: cargo build -p takeflow-egui
