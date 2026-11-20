@@ -19,7 +19,7 @@
 
 ![The Takeflow window: two sessions of OBS takes, each row showing the original file name, date created, resolution, frame rate, length and the proposed new name](docs/images/library.jpg)
 
-_One folder, eight OBS takes, grouped into two sessions — with the names it proposes on the right._
+_One folder, six OBS takes, grouped into two sessions — with the names it proposes on the right._
 
 ## What it does
 
@@ -30,11 +30,12 @@ _One folder, eight OBS takes, grouped into two sessions — with the names it pr
 
 ## Nothing moves until you approve it
 
-![The rename preview dialog listing eight old names and their new names, with a Cancel button and a Rename button](docs/images/rename-preview.jpg)
+![The rename preview dialog listing the takes and their new names, with a Cancel button and a Rename button](docs/images/rename-preview.jpg)
 
-Every target is shown first. Conflicts are detected up front, sources are re-checked before the
-first file moves, and renames go through temporary names so nothing is overwritten. Only names
-change — video contents are never edited, moved or deleted.
+Every target is planned first: the dialog lists the new names and says how many more follow.
+Conflicts are detected up front, sources are re-checked before the first file moves, and renames go
+through temporary names so nothing is overwritten. Only names change — video contents are never
+edited, moved or deleted.
 
 Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{duration}`,
 `{resolution}`, `{fps}`, `{codec}`, numbered across the folder or restarting per session.
