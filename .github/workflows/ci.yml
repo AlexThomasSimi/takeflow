@@ -37,8 +37,8 @@ jobs:
       - name: Build app
         run: cargo build --release -p takeflow
 
-  # The Tauri shell is Windows-only; the egui prototype is meant to run
-  # everywhere, so compile and test it on the platforms we cannot reach by hand.
+  # The window is meant to run everywhere, so compile and test it on the
+  # platforms we cannot reach by hand.
   unix:
     name: ${{ matrix.os }} (core + egui)
     runs-on: ${{ matrix.os }}
@@ -59,7 +59,7 @@ jobs:
         run: cargo test -p takeflow-core --all-targets
 
       - name: Check egui app
-        run: cargo check -p takeflow-egui --all-targets
+        run: cargo check -p takeflow --all-targets
 
       - name: Build egui app
-        run: cargo build -p takeflow-egui
+        run: cargo build -p takeflow

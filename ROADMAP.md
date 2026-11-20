@@ -10,8 +10,9 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 * Deterministic naming plan, previewed before it is applied.
 * All-or-nothing rename with conflict, duplicate-target and missing-source
   detection.
-* Native folder and `ffprobe` pickers, rescan, MCP config copy.
-* Custom titlebar with real `backdrop-filter` glass, resize, maximize, minimize.
+* Native folder and `ffprobe` pickers, rescan, MCP config copy, data-folder shortcut.
+* Custom titlebar drawn in Rust, with real glass: aurora and blur shaders in the window and the
+  platform acrylic behind it, plus resize, maximize and minimize.
 * `takeflow-mcp`: scan, plan and rename over stdio for agent workflows.
 * Windows installer (NSIS), release and test builds.
 
@@ -25,8 +26,8 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 
 ## Later, if it earns its place
 
-* Additional platforms. The core is portable; the shell, glass and installer are
-  Windows-first today.
+* Additional platforms. The core and the window are portable and build on macOS and
+  Linux; the platform blur and the installer are Windows-first today.
 * A watched folder that offers a plan when new recordings land, without ever
   renaming on its own.
 * Richer `takeflow-mcp` tools once agent clients commonly support them.

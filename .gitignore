@@ -10,8 +10,6 @@ node_modules/
 dist/
 out/
 release/
-apps/takeflow/binaries/
-apps/takeflow/gen/
 packaging/windows/*.exe
 .setup/
 

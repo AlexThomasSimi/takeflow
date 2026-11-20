@@ -7,13 +7,14 @@ proposes a plan, and only an approved plan is applied — atomically.
 
 | Layer | Location | Owns |
 | --- | --- | --- |
-| UI | `apps/takeflow/ui` | Rendering, keyboard, window chrome. No decisions. |
-| Shell | `apps/takeflow/src/main.rs` | Tauri commands and window actions, native pickers, config path |
+| Window | `apps/takeflow/src` | Rendering, input, window chrome. No decisions. |
+| Glass | `apps/takeflow/src/glass.rs`, `shaders/` | The aurora, its blur and the composite, on wgpu |
 | Core | `crates/takeflow-core` | Everything that can be wrong: scan, sessions, naming, plan, rename |
 | Agent surface | `crates/takeflow-mcp` | The same core over MCP/stdio |
 
-The UI is embedded with `frontendDist: "ui"` and `withGlobalTauri: true`, so
-`__TAURI__` is available without a bundler. `cargo build` is the app build.
+The window is egui on wgpu: it draws its own chrome, cards and rows, and the glass
+is three WGSL shaders run through the same device. There is no webview and no
+frontend build — `cargo build` is the app build.
 
 ## The flow
 
@@ -47,7 +48,7 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
 
 Every rule that protects a user's files is a pure function or a single
 preflight pass in the core, which is why the tests are there and not in the UI.
-The shell has no branch that can decide to rename a file on its own, and the UI
+The window has no branch that can decide to rename a file on its own, and it
 cannot construct a rename that the core has not already planned.
 
 ## Tests

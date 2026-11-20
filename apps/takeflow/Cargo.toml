@@ -5,15 +5,20 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 readme.workspace = true
-description = "Takeflow - recording organizer for OBS creators"
+publish = false
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+[[bin]]
+name = "takeflow"
+path = "src/main.rs"
 
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
-serde = { workspace = true }
-serde_json = { workspace = true }
-chrono = { workspace = true }
+eframe = "0.37"
+bytemuck = { version = "1", features = ["derive"] }
 takeflow-core = { path = "../../crates/takeflow-core" }
+chrono = { workspace = true }
+# Native folder/file pickers for the sidebar (Win32, macOS, XDG portal on Linux).
+rfd = "0.15"
+
+# Only the Windows acrylic path needs to reach the raw window handle.
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"

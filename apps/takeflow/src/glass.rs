@@ -88,7 +88,7 @@ pub struct Glass {
 
 impl Glass {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let state = cc.wgpu_render_state.as_ref().expect("takeflow-egui needs the wgpu renderer");
+        let state = cc.wgpu_render_state.as_ref().expect("takeflow needs the wgpu renderer");
         let device = state.device.clone();
         let queue = state.queue.clone();
 

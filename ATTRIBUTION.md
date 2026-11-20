@@ -28,21 +28,21 @@ Cargo registry.
 
 | Crate | Version | License |
 | --- | --- | --- |
-| tauri | 2 | MIT OR Apache-2.0 |
-| tauri-build | 2 | MIT OR Apache-2.0 |
-| tauri-plugin-dialog | 2 | MIT OR Apache-2.0 |
-| serde | 1 | MIT OR Apache-2.0 |
-| serde_json | 1 | MIT OR Apache-2.0 |
+| eframe / egui | 0.37 | MIT OR Apache-2.0 |
+| wgpu | (via eframe) | MIT OR Apache-2.0 |
+| bytemuck | 1 | Zlib OR MIT OR Apache-2.0 |
+| rfd | 0.15 | MIT |
 | chrono | 0.4 | MIT OR Apache-2.0 |
+| raw-window-handle (Windows only) | 0.6 | MIT OR Apache-2.0 |
 
-Tauri in turn depends on the Rust `windows` crates and WebView2 bindings. Those
-are linked through Cargo with their own licenses (MIT OR Apache-2.0, and the
-Microsoft WebView2 SDK terms for the loader); their texts travel with the
-crates.
+wgpu and winit in turn link the platform graphics and windowing crates (`windows`
+and Direct3D 12 on Windows, Metal and AppKit on macOS, Vulkan and Wayland/X11 on
+Linux). Those are linked through Cargo with their own licenses (mostly MIT OR
+Apache-2.0); their texts travel with the crates. No webview runtime is used.
 
 ## Assets
 
-* `apps/takeflow/icons/*` — original artwork for this project, covered by the
-  trademark note in `NOTICE`.
+* `assets/icons/*` — original artwork for this project, covered by the trademark
+  note in `NOTICE`.
 * UI fonts are the system stack; no font file is bundled.
 * No third-party images, audio, dictionaries or model weights are included.

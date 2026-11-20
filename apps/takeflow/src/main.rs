@@ -1,252 +1,226 @@
-//! Takeflow — a Tauri v2 Rust shell over `takeflow-core`.
+//! Takeflow: the window, drawn with egui on wgpu over `takeflow-core`.
 //!
-//! The view is plain HTML/CSS/JS embedded from `ui/`; every command below only
-//! marshals data between that view and the core crate, which owns all scanning,
-//! planning, renaming and settings behaviour.
+//! The window is the whole UI — sidebar, take library, rename preview and the
+//! result report. The look is drawn here rather than by a stylesheet: the aurora
+//! and its blur (see `glass`), the platform acrylic behind the window (see
+//! `backdrop`), and the glass cards, chips and rows (see `theme`). There is no
+//! HTML, CSS, JavaScript or webview, and no frontend build step.
+//!
+//! What this window does: scan a folder through core, group takes into sessions,
+//! preview the rename plan, execute it after an explicit confirmation, remember
+//! the folder, gap and template in the config file, and show the MCP client
+//! config for `takeflow-mcp`.
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod backdrop;
+mod format;
+mod glass;
+mod list;
+mod modal;
+mod sidebar;
+mod state;
+mod theme;
 
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::time::Duration;
 
-use serde::Serialize;
-use takeflow_core::{
-    config_dir, group_into_sessions, load_settings, preview_plan, probe_status, read_library, rename_with_plan, save_settings, NumberingScope, PlanOptions,
-    ProbeStatus, Recording, RenamePlan, RenameReport, ScanResult, Session, Settings, SettingsPatch,
-};
-use tauri::{State, Window};
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, FontId, Rect, Shape, Stroke, StrokeKind};
+use state::Library;
 
-struct Library {
-    settings: Settings,
-    folder: Option<String>,
-    recordings: Vec<Recording>,
-    probe: ProbeStatus,
-}
+const TITLEBAR_HEIGHT: f32 = 52.0;
+const SIDEBAR_WIDTH: f32 = 320.0;
 
-impl Library {
-    fn load() -> Self {
-        let settings = load_settings();
-        let probe = probe_status(settings.ffprobe_path.as_deref());
-        Self { folder: settings.folder.clone(), recordings: Vec::new(), probe, settings }
-    }
-
-    fn adopt(&mut self, result: &ScanResult) {
-        self.folder = Some(result.folder.clone());
-        self.recordings = result.recordings.clone();
-        self.probe = result.probe.clone();
-    }
-}
-
-struct AppState(Mutex<Library>);
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Bootstrap {
-    settings: Settings,
-    folder: Option<String>,
-    probe: ProbeStatus,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct SettingsView {
-    settings: Settings,
-    probe: ProbeStatus,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RenameOutcome {
-    error: Option<String>,
-    report: Option<RenameReport>,
-    library: Option<ScanResult>,
-}
-
-fn snapshot(state: &State<'_, AppState>) -> (Settings, Option<String>, Vec<Recording>) {
-    let library = state.0.lock().expect("library state poisoned");
-    (library.settings.clone(), library.folder.clone(), library.recordings.clone())
-}
-
-fn scan_now(folder: &str, ffprobe: Option<String>) -> Result<ScanResult, String> {
-    read_library(Path::new(folder), ffprobe.as_deref(), true, &|_| {})
-}
-
-#[tauri::command]
-fn bootstrap(state: State<'_, AppState>) -> Bootstrap {
-    let library = state.0.lock().expect("library state poisoned");
-    Bootstrap { settings: library.settings.clone(), folder: library.folder.clone(), probe: library.probe.clone() }
-}
-
-/// Session grouping for the current library, computed by the core crate.
-#[tauri::command]
-fn sessions(state: State<'_, AppState>, gap_minutes: u32) -> Vec<Session> {
-    let (_, _, recordings) = snapshot(&state);
-    group_into_sessions(&recordings, gap_minutes)
-}
-
-#[tauri::command]
-async fn scan(state: State<'_, AppState>, folder: Option<String>) -> Result<ScanResult, String> {
-    let (settings, current, _) = snapshot(&state);
-    let target = folder.or(current).ok_or_else(|| "Choose a recording folder first.".to_string())?;
-    let ffprobe = settings.ffprobe_path.clone();
-    let path = target.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || scan_now(&path, ffprobe)).await.map_err(|error| error.to_string())??;
-    state.0.lock().expect("library state poisoned").adopt(&result);
-    Ok(result)
-}
-
-#[tauri::command]
-fn preview(
-    state: State<'_, AppState>,
-    template: String,
-    numbering: NumberingScope,
-    gap_minutes: u32,
-    only_paths: Option<Vec<String>>,
-) -> Result<RenamePlan, String> {
-    let (_, folder, recordings) = snapshot(&state);
-    let folder = folder.ok_or_else(|| "Choose a recording folder first.".to_string())?;
-    if recordings.is_empty() {
-        return Err("No recordings to plan yet.".to_string());
-    }
-    preview_plan(Path::new(&folder), &recordings, &PlanOptions { template: &template, numbering, gap_minutes, only_paths })
-}
-
-#[tauri::command]
-async fn rename_files(
-    state: State<'_, AppState>,
-    template: String,
-    numbering: NumberingScope,
-    gap_minutes: u32,
-    only_paths: Option<Vec<String>>,
-) -> Result<RenameOutcome, String> {
-    let (settings, folder, recordings) = snapshot(&state);
-    let folder = folder.ok_or_else(|| "Choose a recording folder first.".to_string())?;
-    let ffprobe = settings.ffprobe_path.clone();
-
-    let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let options = PlanOptions { template: &template, numbering, gap_minutes, only_paths };
-        match rename_with_plan(Path::new(&folder), &recordings, &options, true) {
-            Ok((_plan, report)) => RenameOutcome { error: None, report: Some(report), library: scan_now(&folder, ffprobe).ok() },
-            Err(error) => RenameOutcome { error: Some(error), report: None, library: None },
-        }
-    })
-    .await
-    .map_err(|error| error.to_string())?;
-
-    if let Some(result) = &outcome.library {
-        state.0.lock().expect("library state poisoned").adopt(result);
-    }
-    Ok(outcome)
-}
-
-#[tauri::command]
-fn save_patch(state: State<'_, AppState>, patch: SettingsPatch) -> Result<SettingsView, String> {
-    let next = save_settings(patch)?;
-    let probe = probe_status(next.ffprobe_path.as_deref());
-    {
-        let mut library = state.0.lock().expect("library state poisoned");
-        library.folder = next.folder.clone().or(library.folder.clone());
-        library.settings = next.clone();
-        library.probe = probe.clone();
-    }
-    Ok(SettingsView { settings: next, probe })
-}
-
-#[tauri::command]
-async fn use_folder(state: State<'_, AppState>, path: String) -> Result<ScanResult, String> {
-    let next = save_settings(SettingsPatch { folder: Some(path.clone()), ..Default::default() })?;
-    let ffprobe = next.ffprobe_path.clone();
-    {
-        let mut library = state.0.lock().expect("library state poisoned");
-        library.settings = next;
-        library.folder = Some(path.clone());
-    }
-    let target = path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || scan_now(&target, ffprobe)).await.map_err(|error| error.to_string())??;
-    state.0.lock().expect("library state poisoned").adopt(&result);
-    Ok(result)
-}
-
-#[tauri::command]
-fn use_ffprobe(state: State<'_, AppState>, path: String) -> Result<SettingsView, String> {
-    let next = save_settings(SettingsPatch { ffprobe_path: Some(path), ..Default::default() })?;
-    let probe = probe_status(next.ffprobe_path.as_deref());
-    {
-        let mut library = state.0.lock().expect("library state poisoned");
-        library.settings = next.clone();
-        library.probe = probe.clone();
-    }
-    Ok(SettingsView { settings: next, probe })
-}
-
-fn mcp_executable() -> PathBuf {
-    let directory = std::env::current_exe().ok().and_then(|path| path.parent().map(Path::to_path_buf)).unwrap_or_default();
-    directory.join(if cfg!(windows) { "takeflow-mcp.exe" } else { "takeflow-mcp" })
-}
-
-#[tauri::command]
-fn mcp_snippet() -> String {
-    let command = mcp_executable().to_string_lossy().to_string();
-    let data_dir = config_dir().to_string_lossy().to_string();
-    let snippet = serde_json::json!({
-        "mcpServers": {
-            "takeflow": {
-                "command": command,
-                "args": [],
-                "env": { "TAKEFLOW_CONFIG_DIR": data_dir }
-            }
-        }
-    });
-    serde_json::to_string_pretty(&snippet).unwrap_or_default()
-}
-
-#[tauri::command]
-fn open_data_folder() -> Result<(), String> {
-    let path = config_dir();
-    std::fs::create_dir_all(&path).map_err(|error| error.to_string())?;
+fn main() -> eframe::Result<()> {
+    // wgpu's default backend order reaches for Vulkan first, and the Intel UHD 620
+    // Vulkan driver on this machine segfaults before eframe can report anything.
+    // DX12 runs, so ask for it unless the caller already picked a backend. Other
+    // platforms keep wgpu's own choice (Metal on macOS, Vulkan on Linux).
     #[cfg(windows)]
-    {
-        let _ = std::process::Command::new("explorer").arg(&path).spawn();
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        std::env::set_var("WGPU_BACKEND", "dx12");
     }
-    #[cfg(not(windows))]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
-    }
-    Ok(())
+
+    let options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Wgpu,
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Takeflow")
+            .with_inner_size([1180.0, 680.0])
+            .with_min_inner_size([820.0, 520.0])
+            .with_decorations(false)
+            .with_transparent(true),
+        ..Default::default()
+    };
+
+    eframe::run_native("Takeflow", options, Box::new(|cc| Ok(Box::new(Takeflow::new(cc)))))
 }
 
-#[tauri::command]
-fn window_action(window: Window, action: String) -> Result<bool, String> {
-    match action.as_str() {
-        "minimize" => window.minimize().map(|_| false).map_err(|e| e.to_string()),
-        "close" => window.close().map(|_| false).map_err(|e| e.to_string()),
-        "drag" => window.start_dragging().map(|_| false).map_err(|e| e.to_string()),
-        "maximize" => {
-            let maximized = window.is_maximized().map_err(|error| error.to_string())?;
-            if maximized { window.unmaximize() } else { window.maximize() }.map_err(|error| error.to_string())?;
-            Ok(!maximized)
+struct Takeflow {
+    glass: glass::Glass,
+    backdrop: Option<backdrop::Backdrop>,
+    library: Library,
+    booted: bool,
+}
+
+impl Takeflow {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self { glass: glass::Glass::new(cc), backdrop: None, library: Library::new(), booted: false }
+    }
+
+    fn titlebar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) {
+        let drag = ui.interact(bar, ui.scope_id().with("titlebar-drag"), egui::Sense::click_and_drag());
+        if drag.drag_started() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        other => Err(format!("Unknown window action: {other}")),
+        if drag.double_clicked() {
+            let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        }
+
+        let painter = ui.painter();
+
+        // .mark: 22px accent square with a play glyph.
+        let mark = Rect::from_min_size(pos2(bar.left() + 18.0, bar.center().y - 11.0), vec2(22.0, 22.0));
+        painter.rect_filled(mark, CornerRadius::same(7), theme::ACCENT);
+        painter.add(Shape::convex_polygon(
+            vec![
+                pos2(mark.center().x - 3.2, mark.center().y - 4.6),
+                pos2(mark.center().x + 4.4, mark.center().y),
+                pos2(mark.center().x - 3.2, mark.center().y + 4.6),
+            ],
+            theme::DEEP,
+            Stroke::NONE,
+        ));
+
+        let name = painter.layout_no_wrap("Takeflow".to_owned(), FontId::proportional(14.5), theme::INK);
+        painter.galley(pos2(mark.right() + 9.0, bar.center().y - name.size().y / 2.0), name.clone(), theme::INK);
+
+        let tag = painter.layout_no_wrap("recording organizer".to_owned(), FontId::proportional(11.0), theme::FAINT);
+        painter.galley(pos2(mark.right() + 9.0 + name.size().x + 9.0, bar.center().y - tag.size().y / 2.0), tag, theme::FAINT);
+
+        // .path-chip: the current folder, centred and truncated.
+        let label = self.library.folder.clone().unwrap_or_else(|| "No recording folder selected".to_string());
+        let max_width = (bar.width() * 0.62).min(560.0);
+        let galley = theme::single_line(painter, &label, FontId::proportional(11.5), theme::MUTED, max_width - 28.0);
+        let chip = Rect::from_center_size(pos2(bar.center().x, bar.center().y), vec2(galley.size().x + 28.0, 26.0));
+        painter.rect_filled(chip, CornerRadius::same(9), Color32::from_white_alpha(15));
+        painter.rect_stroke(chip, CornerRadius::same(9), Stroke::new(1.0, Color32::from_white_alpha(13)), StrokeKind::Inside);
+        painter.galley(pos2(chip.center().x - galley.size().x / 2.0, chip.center().y - galley.size().y / 2.0), galley, theme::MUTED);
+
+        window_button(ui, "window-minimize", bar.right() - 92.0, bar.center().y, Glyph::Minimize, |ctx| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+        });
+        window_button(ui, "window-maximize", bar.right() - 58.0, bar.center().y, Glyph::Maximize, |ctx| {
+            let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        });
+        window_button(ui, "window-close", bar.right() - 24.0, bar.center().y, Glyph::Close, |ctx| ctx.send_viewport_cmd(egui::ViewportCommand::Close));
+    }
+
+    fn toast(&self, ui: &mut egui::Ui, screen: Rect) {
+        let Some(toast) = self.library.toast.as_ref() else {
+            return;
+        };
+        let painter = ui.painter();
+        let color = if toast.bad { theme::BAD } else { theme::INK };
+        let galley = theme::single_line(painter, &toast.text, FontId::proportional(11.5), color, (screen.width() * 0.6).max(120.0));
+        let rect = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 44.0), vec2(galley.size().x + 28.0, 34.0));
+        painter.rect_filled(rect, CornerRadius::same(11), Color32::from_rgba_unmultiplied(4, 8, 14, 235));
+        painter.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, Color32::from_white_alpha(36)), StrokeKind::Inside);
+        painter.galley(pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0), galley, color);
     }
 }
 
-fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .manage(AppState(Mutex::new(Library::load())))
-        .invoke_handler(tauri::generate_handler![
-            bootstrap,
-            sessions,
-            scan,
-            preview,
-            rename_files,
-            save_patch,
-            use_folder,
-            use_ffprobe,
-            mcp_snippet,
-            open_data_folder,
-            window_action
-        ])
-        .run(tauri::generate_context!())
-        .expect("Takeflow failed to start");
+impl eframe::App for Takeflow {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Fully transparent: what shows through is the DWM backdrop.
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+
+        if self.backdrop.is_none() {
+            self.backdrop = Some(backdrop::apply(frame));
+        }
+        if !self.booted {
+            self.booted = true;
+            self.library.boot();
+        }
+
+        let screen = ui.max_rect();
+        let texture = self.glass.texture(screen.size(), ctx.pixels_per_point());
+
+        // The backdrop is painted first so everything else lands on top of it.
+        ui.painter().image(texture, screen, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+
+        let titlebar = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + TITLEBAR_HEIGHT));
+        self.titlebar(ui, &ctx, titlebar);
+
+        self.library.poll();
+        if self.library.busy() || self.library.toast.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+
+        let body = Rect::from_min_max(pos2(screen.left(), titlebar.bottom()), screen.max);
+        let sidebar_rect = Rect::from_min_max(body.min, pos2(body.left() + SIDEBAR_WIDTH, body.bottom()));
+        let content_rect = Rect::from_min_max(pos2(body.left() + SIDEBAR_WIDTH, body.top()), body.max);
+
+        // .sidebar { padding: 2px 18px 16px }
+        let sidebar_inner =
+            Rect::from_min_max(pos2(sidebar_rect.left() + 18.0, sidebar_rect.top() + 2.0), pos2(sidebar_rect.right() - 18.0, sidebar_rect.bottom() - 16.0));
+        let backdrop_label = self.backdrop.map(backdrop::Backdrop::label).unwrap_or("not applied yet");
+        ui.scope_builder(egui::UiBuilder::new().max_rect(sidebar_inner), |ui| sidebar::show(ui, &mut self.library, backdrop_label));
+
+        // .content { padding: 2px 22px 10px }
+        let content_inner =
+            Rect::from_min_max(pos2(content_rect.left() + 22.0, content_rect.top() + 2.0), pos2(content_rect.right() - 22.0, content_rect.bottom() - 10.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content_inner), |ui| list::show(ui, &mut self.library));
+
+        self.toast(ui, screen);
+
+        // Drawn last, on the foreground layer, so it covers the toast as well.
+        if self.library.rename.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+        modal::show(&ctx, &mut self.library, screen);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Glyph {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+fn window_button(ui: &mut egui::Ui, id: &str, center_x: f32, center_y: f32, glyph: Glyph, on_click: impl FnOnce(&egui::Context)) {
+    let ctx = ui.ctx().clone();
+    let rect = Rect::from_center_size(pos2(center_x, center_y), vec2(32.0, 30.0));
+    let response = ui.interact(rect, ui.scope_id().with(id), egui::Sense::click());
+    let painter = ui.painter();
+
+    let closing = matches!(glyph, Glyph::Close);
+    if response.hovered() {
+        let fill = if closing { Color32::from_rgb(0xc8, 0x3c, 0x3c) } else { Color32::from_white_alpha(26) };
+        painter.rect_filled(rect, CornerRadius::same(8), fill);
+    }
+
+    let color = if response.hovered() { theme::INK } else { theme::MUTED };
+    let stroke = Stroke::new(1.2, color);
+    let center = rect.center();
+    match glyph {
+        Glyph::Minimize => {
+            painter.line_segment([pos2(center.x - 5.0, center.y + 4.0), pos2(center.x + 5.0, center.y + 4.0)], stroke);
+        }
+        Glyph::Maximize => {
+            let box_rect = Rect::from_center_size(center, vec2(10.4, 10.4));
+            painter.rect_stroke(box_rect, CornerRadius::same(1), stroke, StrokeKind::Inside);
+        }
+        Glyph::Close => {
+            painter.line_segment([pos2(center.x - 4.5, center.y - 4.5), pos2(center.x + 4.5, center.y + 4.5)], stroke);
+            painter.line_segment([pos2(center.x + 4.5, center.y - 4.5), pos2(center.x - 4.5, center.y + 4.5)], stroke);
+        }
+    }
+
+    if response.clicked() {
+        on_click(&ctx);
+    }
 }

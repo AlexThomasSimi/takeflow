@@ -26,7 +26,7 @@ a vulnerability, and keep you posted until a fix ships.
 
 In scope: the rename path (data loss, escaping the target folder, following
 symlinks or junctions out of the folder), the MCP server's request handling,
-and the embedded-UI boundary between JavaScript and the Tauri commands.
+and the boundary between the window's state and `takeflow-core`.
 
 Out of scope: vulnerabilities in `ffprobe` or in OBS itself, and anything that
 requires an attacker to already have write access to your recordings folder.

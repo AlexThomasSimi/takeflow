@@ -6,17 +6,17 @@ Thanks for taking a look. Small, focused changes are the easiest to review.
 
 * For anything larger than a bug fix, open an issue first so we can agree on the
   shape of the change.
-* Takeflow is a native app: the build is `cargo`, the UI is static files inside
-  the binary. Please do not add a frontend bundler, a Node server or an npm step
-  to the app build path.
+* Takeflow is a native app: the build is `cargo` and the window is egui, drawn
+  by the same binary. Please do not add a frontend bundler, a Node server, an npm
+  step or a webview to the app build path.
 * If you use an AI agent to write the change, say so in the pull request and
   check the result yourself. Do not paste credentials, tokens or private folder
   contents into an issue or a commit.
 
 ## Set up
 
-You need the Rust stable toolchain. On Windows, WebView2 is already present on
-Windows 10 and 11.
+You need the Rust stable toolchain; the window renders through wgpu, so nothing
+else has to be installed.
 
 ```sh
 cargo build --release -p takeflow
@@ -28,10 +28,10 @@ summary line and fails if no test actually ran.
 
 ## House rules
 
-* Product logic belongs in `crates/takeflow-core`. Tauri commands in
-  `apps/takeflow` are thin wrappers: parse, call the core, map the error.
-* The UI does not decide anything. If a behaviour can be got wrong by a DOM
-  change, it belongs in Rust with a test.
+* Product logic belongs in `crates/takeflow-core`. The window in
+  `apps/takeflow` is a thin shell: draw state, call the core, map the error.
+* The window does not decide anything. If a behaviour can be got wrong by a
+  widget change, it belongs in Rust with a test.
 * A rename must stay all-or-nothing. New rules about conflicts, missing files or
   partial application need a test next to the existing ones in
   `crates/takeflow-core/tests/rename_safety.rs`.

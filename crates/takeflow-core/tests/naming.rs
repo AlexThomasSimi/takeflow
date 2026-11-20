@@ -187,7 +187,7 @@ fn empty_input_produces_an_empty_plan() {
 #[test]
 fn every_entry_keeps_its_source_path_and_name() {
     let source = plain("OBS 2025-11-14.mp4", 0);
-    let plan = plan(&[source.clone()], "{n} - {fps}fps", NumberingScope::Global);
+    let plan = plan(std::slice::from_ref(&source), "{n} - {fps}fps", NumberingScope::Global);
     assert_eq!(plan.entries[0].path, source.path);
     assert_eq!(plan.entries[0].from, source.file_name);
 }

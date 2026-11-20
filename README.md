@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/takeflow/icons/128x128.png" width="96" height="96" alt="Takeflow icon">
+  <img src="assets/icons/128x128.png" width="96" height="96" alt="Takeflow icon">
 </p>
 
 <h1 align="center">Takeflow</h1>
@@ -7,12 +7,12 @@
 <p align="center">
   <b>Recording organization; a native, offline organizer for OBS recordings.</b><br>
   Point it at a capture folder and it reads the clips, groups them into sessions, proposes a clean<br>
-  naming scheme and renames them safely. Rust core, Tauri v2 shell, MCP server for agents.
+  naming scheme and renames them safely. Rust core, a Rust window with no webview, MCP server for agents.
 </p>
 
 <p align="center">
   <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-2f7bf5?style=flat-square">
-  <img alt="Rust core, no frontend build" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
+  <img alt="Rust, native window, no webview" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-3a3a3a?style=flat-square">
   <img alt="Status: 0.1.0" src="https://img.shields.io/badge/status-0.1.0-2ea043?style=flat-square">
 </p>
@@ -42,10 +42,10 @@ Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{du
 ## Under the hood
 
 - **Core first.** Scanning, session grouping, naming, planning and the rename itself live in
-  [`crates/takeflow-core`](crates/takeflow-core). The Tauri commands in [`apps/takeflow`](apps/takeflow)
-  are thin wrappers; nothing that can touch your files is decided in the shell.
-- **No frontend build.** The UI is plain HTML, CSS and JavaScript in [`apps/takeflow/ui`](apps/takeflow/ui),
-  embedded into the binary at compile time. `cargo build` is the whole app build — no npm, no bundler.
+  [`crates/takeflow-core`](crates/takeflow-core). The window in [`apps/takeflow`](apps/takeflow) is a thin
+  shell over it: it draws state and calls the core; nothing that can touch your files is decided there.
+- **No webview, no frontend build.** The window is egui on wgpu, drawn straight to the GPU — no HTML,
+  CSS, JavaScript or WebView2. `cargo build` is the whole app build: no npm, no bundler.
 - **Metadata, not guesswork.** `ffprobe` supplies resolution, frame rate and length; a missing
   `ffprobe` or a truncated recording degrades to blanks instead of failing the scan.
 - **Agents can drive it.** [`crates/takeflow-mcp`](crates/takeflow-mcp) exposes the same core over
@@ -53,7 +53,9 @@ Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{du
 
 ## Get started
 
-You need the Rust toolchain (stable) and, on Windows, the WebView2 runtime that ships with Windows 10 and 11.
+You need the Rust toolchain (stable). The window renders through wgpu — DX12 on Windows, Metal on macOS,
+Vulkan on Linux — and Windows is the supported target today: the platform blur and the installer are
+Windows-first, while the rest of the window builds and runs on the other two.
 
 ```sh
 cargo build --release -p takeflow              # takeflow.exe and takeflow-mcp.exe in target/release
@@ -68,9 +70,10 @@ unsigned, so SmartScreen asks once before the first run.
 
 ```
 Cargo.toml              workspace, shared dependencies, release profile
-apps/takeflow           Tauri v2 app: src/, ui/, icons/, capabilities/
+apps/takeflow           the app: egui window, shaders, shader-backed glass
 crates/takeflow-core    all product logic and the rename guarantees
 crates/takeflow-mcp     MCP server over stdio
+assets/icons            app and installer icons
 packaging/windows       NSIS installer script
 docs/                   architecture notes and screenshots
 ```

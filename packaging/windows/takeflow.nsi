@@ -23,8 +23,8 @@ RequestExecutionLevel user
 SetCompressor /SOLID lzma
 ShowInstDetails show
 
-!define MUI_ICON "..\..\apps\takeflow\icons\icon.ico"
-!define MUI_UNICON "..\..\apps\takeflow\icons\icon.ico"
+!define MUI_ICON "..\..\assets\icons\icon.ico"
+!define MUI_UNICON "..\..\assets\icons\icon.ico"
 !define MUI_ABORTWARNING
 
 !insertmacro MUI_PAGE_WELCOME
