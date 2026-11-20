@@ -1,4 +1,4 @@
-use takeflow_core::settings::{apply_patch, load_from, normalize, save_to, SettingsPatch};
+use takeflow_core::settings::{apply_patch, effective_template, folder_key, load_from, normalize, preset_for, save_to, with_preset, SettingsPatch};
 use takeflow_core::{NumberingScope, Settings};
 
 fn custom() -> Settings {
@@ -8,6 +8,7 @@ fn custom() -> Settings {
         name_template: "{session}.{n} - {fps}fps".to_string(),
         numbering: NumberingScope::Session,
         ffprobe_path: Some("C:\\ffmpeg\\bin\\ffprobe.exe".to_string()),
+        presets: Default::default(),
     }
 }
 
@@ -19,6 +20,7 @@ fn missing_fields_fall_back_to_defaults() {
         name_template: "no token".to_string(),
         numbering: NumberingScope::Global,
         ffprobe_path: Some(String::new()),
+        presets: Default::default(),
     });
     assert_eq!(settings.folder, None);
     assert_eq!(settings.gap_minutes, 15);
@@ -50,6 +52,99 @@ fn settings_round_trip_through_disk() {
     save_to(&path, &settings).expect("save");
     let loaded = load_from(&path).expect("load");
     assert_eq!(loaded, settings);
+}
+
+#[test]
+fn a_preset_overrides_the_global_template_for_its_folder_only() {
+    let settings = with_preset(custom(), "C:\\recordings", Some("{n} - {fps}fps"));
+
+    assert_eq!(effective_template(&settings, Some("C:\\recordings")), "{n} - {fps}fps");
+    assert_eq!(effective_template(&settings, Some("D:\\other")), "{session}.{n} - {fps}fps");
+    assert_eq!(effective_template(&settings, None), "{session}.{n} - {fps}fps");
+}
+
+#[test]
+fn a_folder_without_a_preset_falls_back_to_the_global_template() {
+    let settings = custom();
+
+    assert!(preset_for(&settings, "C:\\recordings").is_none());
+    assert_eq!(effective_template(&settings, Some("C:\\recordings")), settings.name_template);
+    assert_eq!(effective_template(&settings, Some("D:\\other")), settings.name_template);
+}
+
+#[test]
+fn folder_keys_ignore_trailing_separators() {
+    assert_eq!(folder_key("C:\\Recordings"), folder_key("C:\\Recordings\\"));
+    assert_eq!(folder_key("/home/me/clips/"), "/home/me/clips");
+    #[cfg(windows)]
+    {
+        assert_eq!(folder_key("C:\\Recordings"), folder_key("c:\\recordings"));
+        assert_eq!(folder_key("C:\\Recordings\\"), "c:\\recordings");
+    }
+}
+
+#[test]
+fn a_preset_can_be_replaced_and_cleared() {
+    let settings = with_preset(custom(), "C:\\recordings", Some("{n} - {date}"));
+    let settings = with_preset(settings, "C:\\recordings\\", Some("{date} - {n}"));
+    assert_eq!(settings.presets.len(), 1, "a folder has one preset, not one per spelling");
+    assert_eq!(effective_template(&settings, Some("C:\\recordings")), "{date} - {n}");
+
+    let cleared = with_preset(settings, "C:\\recordings", None);
+    assert!(cleared.presets.is_empty());
+    assert_eq!(effective_template(&cleared, Some("C:\\recordings")), "{session}.{n} - {fps}fps");
+}
+
+#[test]
+fn a_preset_that_cannot_number_takes_is_refused() {
+    let settings = with_preset(custom(), "C:\\recordings", Some("{date} - {fps}"));
+    assert!(settings.presets.is_empty());
+}
+
+#[test]
+fn a_settings_file_from_before_presets_still_loads() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    std::fs::write(&path, r#"{"folder":"C:\\recordings","gapMinutes":30,"nameTemplate":"{session}.{n} - {fps}fps","numbering":"session","ffprobePath":null}"#)
+        .expect("write legacy file");
+
+    let loaded = load_from(&path).expect("legacy settings must load");
+
+    assert_eq!(loaded.folder.as_deref(), Some("C:\\recordings"));
+    assert_eq!(loaded.gap_minutes, 30);
+    assert_eq!(loaded.name_template, "{session}.{n} - {fps}fps");
+    assert_eq!(loaded.numbering, NumberingScope::Session);
+    assert!(loaded.presets.is_empty());
+    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{session}.{n} - {fps}fps");
+}
+
+#[test]
+fn presets_round_trip_through_disk() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    let settings = with_preset(custom(), "C:\\recordings", Some("{n} - {date}"));
+
+    save_to(&path, &settings).expect("save");
+    let loaded = load_from(&path).expect("load");
+
+    assert_eq!(loaded, settings);
+    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{n} - {date}");
+}
+
+#[test]
+fn a_stored_preset_that_cannot_number_takes_is_dropped_on_load() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"folder":null,"gapMinutes":15,"nameTemplate":"{n}","numbering":"global","ffprobePath":null,"presets":{"c:\\recordings":{"nameTemplate":"no token"}}}"#,
+    )
+    .expect("write");
+
+    let loaded = load_from(&path).expect("load");
+
+    assert!(loaded.presets.is_empty());
+    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{n}");
 }
 
 #[test]

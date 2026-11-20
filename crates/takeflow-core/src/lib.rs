@@ -15,5 +15,8 @@ pub use plan::{preview_plan, rename_with_plan, PlanOptions};
 pub use rename::apply_rename_plan;
 pub use scan::{probe_recordings, read_library, scan_folder, ScanOptions};
 pub use sessions::{group_into_sessions, sort_recordings};
-pub use settings::{apply_patch, config_dir, config_path, load_from, load_settings, save_settings, save_to, SettingsPatch};
+pub use settings::{
+    apply_patch, config_dir, config_path, effective_template, folder_key, load_from, load_settings, preset_for, save_preset, save_settings, save_to,
+    with_preset, SettingsPatch,
+};
 pub use undo::{clear_undo_at, load_undo_from, save_undo_to, undo_from, undo_last_rename, undo_path, UndoRecord, UNDO_FILE};

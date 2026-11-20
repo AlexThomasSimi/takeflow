@@ -46,7 +46,10 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    A finished undo drops the record, so it cannot be applied twice.
 7. **Settings** (`settings.rs`) persists the folder, pattern, gap threshold and
    `ffprobe` path as JSON under the config directory
-   (`TAKEFLOW_CONFIG_DIR` overrides it).
+   (`TAKEFLOW_CONFIG_DIR` overrides it). A folder may carry its own name
+   template (`presets`, keyed by `folder_key`); `effective_template` resolves
+   that preset or falls back to the global `nameTemplate`, and both the preview
+   and the rename ask it — never the raw buffer the sidebar is editing.
 
 ## Why the split matters
 

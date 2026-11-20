@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::model::{is_gap_minutes, NumberingScope, Settings, DEFAULT_TEMPLATE};
+use crate::model::{is_gap_minutes, NamePreset, NumberingScope, Settings, DEFAULT_TEMPLATE};
 
 pub fn config_dir() -> PathBuf {
     if let Some(dir) = env::var_os("TAKEFLOW_CONFIG_DIR") {
@@ -54,7 +54,58 @@ pub fn normalize(mut settings: Settings) -> Settings {
     if settings.ffprobe_path.as_ref().map(|path| path.trim().is_empty()).unwrap_or(false) {
         settings.ffprobe_path = None;
     }
+    // A preset that cannot render a unique name would break renaming for one
+    // folder only, so drop it and let that folder fall back to the global one.
+    settings.presets.retain(|key, preset| !key.trim().is_empty() && preset.name_template.contains("{n}"));
     settings
+}
+
+/// Two spellings of the same folder must be one preset: no trailing separator,
+/// and no case on Windows, where the filesystem has none either.
+pub fn folder_key(folder: &str) -> String {
+    let trimmed = folder.trim().trim_end_matches(['/', '\\']);
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn preset_for<'a>(settings: &'a Settings, folder: &str) -> Option<&'a NamePreset> {
+    settings.presets.get(&folder_key(folder))
+}
+
+/// The template a rename in `folder` has to use: the folder's own preset when it
+/// has one, otherwise the global template.
+pub fn effective_template<'a>(settings: &'a Settings, folder: Option<&str>) -> &'a str {
+    folder.and_then(|folder| preset_for(settings, folder)).map(|preset| preset.name_template.as_str()).unwrap_or(settings.name_template.as_str())
+}
+
+/// Adds, replaces, or (with `None`) removes the preset for a folder. A template
+/// without `{n}` is refused rather than stored, because it cannot name more than
+/// one take.
+pub fn with_preset(mut settings: Settings, folder: &str, template: Option<&str>) -> Settings {
+    let key = folder_key(folder);
+    if key.is_empty() {
+        return settings;
+    }
+    match template {
+        Some(template) if template.contains("{n}") => {
+            settings.presets.insert(key, NamePreset { name_template: template.to_string() });
+        }
+        Some(_) => {}
+        None => {
+            settings.presets.remove(&key);
+        }
+    }
+    settings
+}
+
+/// Persists a preset change for one folder and returns the settings as saved.
+pub fn save_preset(folder: &str, template: Option<&str>) -> Result<Settings, String> {
+    let next = with_preset(load_settings(), folder, template);
+    save_to(&config_path(), &next)?;
+    Ok(next)
 }
 
 pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {

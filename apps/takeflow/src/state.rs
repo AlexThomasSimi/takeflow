@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    group_into_sessions, load_settings, load_undo_from, preview_plan, probe_status, read_library, rename_with_plan, save_settings, save_undo_to,
-    undo_last_rename, undo_path, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult,
-    Session, Settings, SettingsPatch, UndoRecord,
+    effective_template, group_into_sessions, load_settings, load_undo_from, preset_for, preview_plan, probe_status, read_library, rename_with_plan,
+    save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenamePlan,
+    RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
 };
 
 enum ScanMessage {
@@ -77,7 +77,11 @@ pub struct Library {
     pub plan_error: Option<String>,
     pub selected: HashSet<String>,
     pub gap: u32,
+    /// The template in effect for the open folder, and the text being edited.
     pub template: String,
+    /// Whether `template` has been typed into since the folder or settings load,
+    /// which is what decides if an edit is worth writing back.
+    template_dirty: bool,
     pub numbering: NumberingScope,
     pub scanning: bool,
     pub probed: usize,
@@ -108,7 +112,8 @@ impl Library {
         Self {
             folder: settings.folder.clone(),
             gap: settings.gap_minutes,
-            template: settings.name_template.clone(),
+            template: effective_template(&settings, settings.folder.as_deref()).to_string(),
+            template_dirty: false,
             numbering: settings.numbering,
             probe,
             settings,
@@ -328,7 +333,10 @@ impl Library {
 
     pub fn set_folder(&mut self, path: String) {
         self.persist(SettingsPatch { folder: Some(path.clone()), ..Default::default() });
-        self.folder = Some(path);
+        self.folder = Some(path.clone());
+        // The open folder decides which template is in effect.
+        self.template = effective_template(&self.settings, Some(path.as_str())).to_string();
+        self.template_dirty = false;
         self.selected.clear();
         self.report = None;
         self.report_is_undo = false;
@@ -393,20 +401,55 @@ impl Library {
 
     /// Called on every keystroke: refresh the preview shortly, save later.
     pub fn template_edited(&mut self) {
+        self.template_dirty = true;
         self.plan_due = Some(Instant::now() + Duration::from_millis(180));
         self.save_due = Some(Instant::now() + Duration::from_millis(700));
     }
 
     pub fn token_inserted(&mut self, token: &str) {
         self.template.push_str(token);
+        self.template_dirty = true;
         self.plan_due = Some(Instant::now() + Duration::from_millis(180));
         self.save_due = Some(Instant::now() + Duration::from_millis(400));
     }
 
+    /// True when the open folder has a template of its own rather than the
+    /// global one.
+    pub fn template_is_preset(&self) -> bool {
+        self.folder.as_deref().is_some_and(|folder| preset_for(&self.settings, folder).is_some())
+    }
+
+    /// Typing into the template makes it the open folder's own template; with no
+    /// folder open there is nothing to attach it to, so it stays global.
     fn commit_template(&mut self) {
-        if self.template.contains("{n}") {
-            let template = self.template.clone();
-            self.persist(SettingsPatch { name_template: Some(template), ..Default::default() });
+        if !self.template_dirty || !self.template.contains("{n}") {
+            return;
+        }
+        let template = self.template.clone();
+        match self.folder.clone() {
+            Some(folder) => match save_preset(&folder, Some(&template)) {
+                Ok(settings) => self.settings = settings,
+                Err(error) => self.toast = Some(Toast::new(error, true)),
+            },
+            None => self.persist(SettingsPatch { name_template: Some(template), ..Default::default() }),
+        }
+        self.template_dirty = false;
+    }
+
+    /// Drops the open folder's preset, so it uses the global template again.
+    pub fn use_global_template(&mut self) {
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        match save_preset(&folder, None) {
+            Ok(settings) => {
+                self.settings = settings;
+                self.template = self.settings.name_template.clone();
+                self.template_dirty = false;
+                self.recompute_plan();
+                self.toast = Some(Toast::new("This folder uses the global template again.", false));
+            }
+            Err(error) => self.toast = Some(Toast::new(error, true)),
         }
     }
 
@@ -429,7 +472,11 @@ impl Library {
             RenameScope::All => None,
         };
 
-        let options = PlanOptions { template: &self.template, numbering: self.numbering, gap_minutes: self.gap, only_paths };
+        // Flush anything typed a moment ago, then name from whatever is now in
+        // effect for this folder (its preset, or the global template).
+        self.commit_template();
+        let template = effective_template(&self.settings, Some(folder.as_str())).to_string();
+        let options = PlanOptions { template: &template, numbering: self.numbering, gap_minutes: self.gap, only_paths };
         let (plan, error) = match preview_plan(Path::new(&folder), &self.recordings, &options) {
             Ok(plan) => (Some(plan), None),
             Err(error) => (None, Some(error)),
@@ -448,14 +495,15 @@ impl Library {
         let Some(folder) = self.folder.clone() else {
             return;
         };
-
-        let records = self.recordings.clone();
-        let template = self.template.clone();
-        let (numbering, gap) = (self.numbering, self.gap);
         let only_paths = match flow.scope {
             RenameScope::Selected => Some(self.selected.iter().cloned().collect::<Vec<_>>()),
             RenameScope::All => None,
         };
+
+        self.commit_template();
+        let records = self.recordings.clone();
+        let template = effective_template(&self.settings, Some(folder.as_str())).to_string();
+        let (numbering, gap) = (self.numbering, self.gap);
 
         if let Some(flow) = self.rename.as_mut() {
             flow.running = true;

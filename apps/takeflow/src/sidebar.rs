@@ -103,6 +103,8 @@ fn template_card(ui: &mut Ui, library: &mut Library) {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         theme::panel_label(ui, "NAME TEMPLATE");
+        ui.add_space(4.0);
+        template_scope(ui, library);
         ui.add_space(8.0);
 
         let response = template_input(ui, &mut library.template);
@@ -138,6 +140,28 @@ fn template_card(ui: &mut Ui, library: &mut Library) {
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+/// Which template the box below is: the open folder's own, or the global one.
+fn template_scope(ui: &mut Ui, library: &mut Library) {
+    let preset = library.template_is_preset();
+    let folder = library.folder.as_deref().map(format::folder_label);
+    let (text, color) = match (&folder, preset) {
+        (Some(folder), true) => (format!("Saved for {folder}"), theme::OK),
+        (Some(_), false) => ("Global template (no preset for this folder)".to_string(), theme::FAINT),
+        (None, _) => ("Global template".to_string(), theme::FAINT),
+    };
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(text).size(10.0).color(color));
+        if preset {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if theme::button(ui, "Use global", theme::Kind::Ghost, true, true) {
+                    library.use_global_template();
+                }
+            });
+        }
+    });
 }
 
 fn probe_card(ui: &mut Ui, library: &mut Library) {

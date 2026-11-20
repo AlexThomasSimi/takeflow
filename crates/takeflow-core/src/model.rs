@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 pub const VIDEO_EXTENSIONS: [&str; 6] = [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"];
@@ -57,6 +59,14 @@ pub enum NumberingScope {
     Session,
 }
 
+/// A naming scheme that belongs to one folder. Anything a folder does not set
+/// falls back to the settings' own fields.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamePreset {
+    pub name_template: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -65,11 +75,23 @@ pub struct Settings {
     pub name_template: String,
     pub numbering: NumberingScope,
     pub ffprobe_path: Option<String>,
+    /// Per-folder templates, keyed by `folder_key`. Empty means every folder
+    /// uses `name_template`, which is also what a settings file written before
+    /// presets existed loads as.
+    #[serde(default)]
+    pub presets: BTreeMap<String, NamePreset>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { folder: None, gap_minutes: 15, name_template: DEFAULT_TEMPLATE.to_string(), numbering: NumberingScope::Global, ffprobe_path: None }
+        Self {
+            folder: None,
+            gap_minutes: 15,
+            name_template: DEFAULT_TEMPLATE.to_string(),
+            numbering: NumberingScope::Global,
+            ffprobe_path: None,
+            presets: BTreeMap::new(),
+        }
     }
 }
 
