@@ -8,13 +8,13 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    group_into_sessions, load_settings, preview_plan, probe_status, read_library, save_settings, NumberingScope, PlanOptions, ProbeStatus, Recording,
-    RenamePlan, ScanProgress, ScanResult, Session, Settings, SettingsPatch,
+    group_into_sessions, load_settings, preview_plan, probe_status, read_library, rename_with_plan, save_settings, NumberingScope, PlanConflict, PlanOptions,
+    ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch,
 };
 
 enum ScanMessage {
@@ -34,6 +34,37 @@ impl Toast {
     }
 }
 
+/// Which takes a rename covers: the checkbox selection, or everything in the folder.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RenameScope {
+    Selected,
+    All,
+}
+
+/// The confirm/result dialog, driven by the plan core just built for this scope.
+pub struct RenameFlow {
+    pub scope: RenameScope,
+    pub plan: Option<RenamePlan>,
+    pub error: Option<String>,
+    pub running: bool,
+    pub report: Option<RenameReport>,
+}
+
+impl RenameFlow {
+    pub fn conflicts(&self) -> usize {
+        self.plan.as_ref().map(|plan| plan.conflicts).unwrap_or(0)
+    }
+
+    /// Entries that would actually change a name, which is what the button counts.
+    pub fn actionable(&self) -> usize {
+        self.plan.as_ref().map(|plan| plan.entries.iter().filter(|entry| entry.conflict == PlanConflict::None && entry.to != entry.from).count()).unwrap_or(0)
+    }
+
+    pub fn blocked(&self) -> bool {
+        self.error.is_some() || self.conflicts() > 0
+    }
+}
+
 pub struct Library {
     pub settings: Settings,
     pub probe: ProbeStatus,
@@ -50,8 +81,10 @@ pub struct Library {
     pub scanning: bool,
     pub probed: usize,
     pub toast: Option<Toast>,
+    pub rename: Option<RenameFlow>,
 
     scan: Option<Receiver<ScanMessage>>,
+    rename_rx: Option<Receiver<Result<(RenamePlan, RenameReport), String>>>,
     sessions_dirty: bool,
     plan_due: Option<Instant>,
     save_due: Option<Instant>,
@@ -77,7 +110,9 @@ impl Library {
             scanning: false,
             probed: 0,
             toast: None,
+            rename: None,
             scan: None,
+            rename_rx: None,
             sessions_dirty: true,
             plan_due: None,
             save_due: None,
@@ -184,12 +219,53 @@ impl Library {
             changed = true;
         }
 
+        if self.poll_rename() {
+            changed = true;
+        }
+
         changed
+    }
+
+    /// Applies the worker's rename outcome; the folder is rescanned so the list
+    /// shows the names that are on disk now, not the ones the plan expected.
+    fn poll_rename(&mut self) -> bool {
+        let Some(receiver) = self.rename_rx.take() else {
+            return false;
+        };
+
+        match receiver.try_recv() {
+            Ok(Ok((_plan, report))) => {
+                let (renamed, failed) = (report.renamed.len(), report.failed.len());
+                if let Some(flow) = self.rename.as_mut() {
+                    flow.running = false;
+                    flow.report = Some(report);
+                }
+                self.selected.clear();
+                self.toast = Some(Toast::new(
+                    if failed > 0 { format!("Renamed {renamed} file(s), {failed} failed.") } else { format!("Renamed {renamed} file(s).") },
+                    failed > 0,
+                ));
+                self.start_scan();
+                true
+            }
+            Ok(Err(error)) => {
+                if let Some(flow) = self.rename.as_mut() {
+                    flow.running = false;
+                    flow.error = Some(error);
+                }
+                true
+            }
+            Err(TryRecvError::Empty) => {
+                self.rename_rx = Some(receiver);
+                false
+            }
+            Err(TryRecvError::Disconnected) => true,
+        }
     }
 
     /// True while a debounce timer or the scan is still running.
     pub fn busy(&self) -> bool {
-        self.plan_due.is_some() || self.save_due.is_some() || self.scanning
+        self.plan_due.is_some() || self.save_due.is_some() || self.scanning || self.rename_rx.is_some()
     }
 
     fn recompute_plan(&mut self) {
@@ -281,6 +357,72 @@ impl Library {
         if self.template.contains("{n}") {
             let template = self.template.clone();
             self.persist(SettingsPatch { name_template: Some(template), ..Default::default() });
+        }
+    }
+
+    /// Opens the dialog on a fresh plan for this scope, so what it shows is what
+    /// the rename will do even if the template changed a moment ago.
+    pub fn open_rename(&mut self, scope: RenameScope) {
+        if self.rename.is_some() {
+            return;
+        }
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let only_paths = match scope {
+            RenameScope::Selected => {
+                if self.selected.is_empty() {
+                    return;
+                }
+                Some(self.selected.iter().cloned().collect::<Vec<_>>())
+            }
+            RenameScope::All => None,
+        };
+
+        let options = PlanOptions { template: &self.template, numbering: self.numbering, gap_minutes: self.gap, only_paths };
+        let (plan, error) = match preview_plan(Path::new(&folder), &self.recordings, &options) {
+            Ok(plan) => (Some(plan), None),
+            Err(error) => (None, Some(error)),
+        };
+
+        self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None });
+    }
+
+    pub fn confirm_rename(&mut self) {
+        let Some(flow) = self.rename.as_ref() else {
+            return;
+        };
+        if flow.running || flow.report.is_some() || flow.blocked() || flow.actionable() == 0 {
+            return;
+        }
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+
+        let records = self.recordings.clone();
+        let template = self.template.clone();
+        let (numbering, gap) = (self.numbering, self.gap);
+        let only_paths = match flow.scope {
+            RenameScope::Selected => Some(self.selected.iter().cloned().collect::<Vec<_>>()),
+            RenameScope::All => None,
+        };
+
+        if let Some(flow) = self.rename.as_mut() {
+            flow.running = true;
+        }
+
+        let (sender, receiver) = channel();
+        self.rename_rx = Some(receiver);
+        std::thread::spawn(move || {
+            let options = PlanOptions { template: &template, numbering, gap_minutes: gap, only_paths };
+            let _ = sender.send(rename_with_plan(Path::new(&folder), &records, &options, true));
+        });
+    }
+
+    /// Closing is ignored mid-rename: the worker is already touching files.
+    pub fn dismiss_rename(&mut self) {
+        if self.rename.as_ref().is_some_and(|flow| !flow.running) {
+            self.rename = None;
         }
     }
 

@@ -9,7 +9,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect
 use takeflow_core::{PlanConflict, PlanEntry, Recording, RenamePlan, Session};
 
 use crate::format;
-use crate::state::Library;
+use crate::state::{Library, RenameScope};
 use crate::theme;
 
 pub fn show(ui: &mut Ui, library: &mut Library) {
@@ -86,6 +86,21 @@ fn toolbar(ui: &mut Ui, library: &mut Library) {
         let galley = painter.layout_no_wrap(text, FontId::proportional(10.5), theme::FAINT);
         painter.galley(pos2(box_rect.right() + 8.0 + galley.size().x + 12.0, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::FAINT);
     }
+
+    // `.toolbar-actions`: rename the selection, or everything in the folder.
+    let actions = Rect::from_min_max(pos2(rect.right() - 300.0, rect.top()), rect.max);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(actions), |ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let ready = !library.scanning && !library.busy();
+            if theme::button(ui, "Rename all", theme::Kind::Primary, false, ready && total > 0) {
+                library.open_rename(RenameScope::All);
+            }
+            ui.add_space(8.0);
+            if theme::button(ui, "Rename selected", theme::Kind::Ghost, false, ready && chosen > 0 && library.plan.is_some()) {
+                library.open_rename(RenameScope::Selected);
+            }
+        });
+    });
 }
 
 fn list_body(ui: &mut Ui, library: &mut Library) {

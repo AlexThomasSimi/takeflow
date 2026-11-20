@@ -7,14 +7,15 @@
 //! rows (see `theme`). There is still no HTML, CSS, JavaScript or webview.
 //!
 //! What this window does: scan a folder through core, group takes into sessions,
-//! preview the rename plan, and remember the folder, gap and template in the same
-//! config file as the Tauri app. Renaming itself (and the MCP card) is not wired
-//! here yet.
+//! preview the rename plan, execute it after an explicit confirmation, and
+//! remember the folder, gap and template in the same config file as the Tauri
+//! app. The MCP card is the one panel still missing.
 
 mod backdrop;
 mod format;
 mod glass;
 mod list;
+mod modal;
 mod sidebar;
 mod state;
 mod theme;
@@ -174,6 +175,12 @@ impl eframe::App for Takeflow {
         ui.scope_builder(egui::UiBuilder::new().max_rect(content_inner), |ui| list::show(ui, &mut self.library));
 
         self.toast(ui, screen);
+
+        // Drawn last, on the foreground layer, so it covers the toast as well.
+        if self.library.rename.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+        modal::show(&ctx, &mut self.library, screen);
     }
 }
 

@@ -322,13 +322,13 @@ pub fn banner(ui: &mut Ui, title: &str, detail: &str, tone: Color32) {
     job.wrap = egui::text::TextWrapping { max_width: width - pad * 2.0, max_rows: usize::MAX, break_anywhere: true, overflow_character: None };
     let detail_galley = ui.painter().layout_job(job);
 
-    let height = 16.0 + detail_galley.size().y;
+    let title_galley = ui.painter().layout_no_wrap(title.to_owned(), FontId::proportional(11.5), tone);
+    let height = pad + title_galley.size().y + 1.0 + detail_galley.size().y + pad;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(11), Color32::from_white_alpha(15));
     painter.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, tone.gamma_multiply(0.55)), StrokeKind::Inside);
 
-    let title_galley = painter.layout_no_wrap(title.to_owned(), FontId::proportional(11.5), tone);
-    painter.galley(pos2(rect.left() + pad, rect.top() + 8.0), title_galley.clone(), tone);
-    painter.galley(pos2(rect.left() + pad, rect.top() + 8.0 + title_galley.size().y + 1.0), detail_galley, MUTED);
+    painter.galley(pos2(rect.left() + pad, rect.top() + pad - 4.0), title_galley.clone(), tone);
+    painter.galley(pos2(rect.left() + pad, rect.top() + pad - 4.0 + title_galley.size().y + 1.0), detail_galley, MUTED);
 }

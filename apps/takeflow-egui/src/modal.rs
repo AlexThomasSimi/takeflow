@@ -1,0 +1,242 @@
+//! The rename dialog: confirm what the plan will do, then report what happened.
+//!
+//! Copy and states are ported from `apps/takeflow/ui/app.js` (`openConfirm`,
+//! `performRename` and the modal renderer) so both windows say the same things.
+//! The dialog never decides anything itself: the plan comes from
+//! `takeflow-core::preview_plan`, the rename from `takeflow-core::rename_with_plan`,
+//! and the conflict rules stay where their tests are.
+
+use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Rect, RichText, Sense, Shadow, Stroke, Ui};
+use takeflow_core::{PlanConflict, RenameReport};
+
+use crate::state::{Library, RenameScope};
+use crate::theme;
+
+const WIDTH: f32 = 540.0;
+
+enum Action {
+    None,
+    Confirm,
+    Dismiss,
+}
+
+struct Row {
+    from: String,
+    to: String,
+    conflict: bool,
+}
+
+struct View {
+    title: String,
+    sub: String,
+    banner: Option<(String, String, Color32)>,
+    rows: Vec<Row>,
+    more: Option<String>,
+    confirm: (String, bool),
+    cancel: Option<(String, bool)>,
+    note: String,
+    /// Result and error views only have a "Done"/"Close" button, which dismisses.
+    finished: bool,
+}
+
+pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect) {
+    if library.rename.is_none() {
+        return;
+    }
+
+    // Dim everything and swallow clicks so the window underneath is inert.
+    egui::Area::new(Id::unique("rename-dim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha(150));
+    });
+
+    let mut action = egui::Area::new(Id::unique("rename-card"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ctx, |ui| card(ui, library))
+        .inner;
+
+    if matches!(action, Action::None) {
+        let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
+        if escape {
+            action = Action::Dismiss;
+        } else if enter {
+            let finished = library.rename.as_ref().is_some_and(|flow| flow.report.is_some() || flow.error.is_some());
+            action = if finished { Action::Dismiss } else { Action::Confirm };
+        }
+    }
+
+    match action {
+        Action::Confirm => library.confirm_rename(),
+        Action::Dismiss => library.dismiss_rename(),
+        Action::None => {}
+    }
+}
+
+fn card(ui: &mut Ui, library: &mut Library) -> Action {
+    let view = view(library);
+    let mut action = Action::None;
+
+    ui.set_width(WIDTH);
+    egui::Frame::NONE
+        .fill(Color32::from_rgba_unmultiplied(10, 18, 28, 238))
+        .stroke(Stroke::new(1.0, Color32::from_white_alpha(48)))
+        .corner_radius(CornerRadius::same(20))
+        .shadow(Shadow { offset: [0, 20], blur: 60, spread: 0, color: Color32::from_black_alpha(160) })
+        .inner_margin(egui::Margin::same(22))
+        .show(ui, |ui| {
+            let inner = WIDTH - 44.0;
+            ui.set_width(inner);
+            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+
+            ui.label(RichText::new(&view.title).size(18.0).color(theme::INK).strong());
+            ui.add_space(4.0);
+            theme::paragraph(ui, &view.sub, FontId::proportional(11.5), theme::MUTED, 16.0);
+
+            if let Some((title, detail, tone)) = view.banner.as_ref() {
+                ui.add_space(12.0);
+                theme::banner(ui, title, detail, *tone);
+            }
+
+            if !view.rows.is_empty() {
+                ui.add_space(12.0);
+                for row in &view.rows {
+                    entry_row(ui, inner, row);
+                }
+                if let Some(more) = view.more.as_ref() {
+                    let (rect, _) = ui.allocate_exact_size(vec2(inner, 20.0), Sense::hover());
+                    let galley = theme::single_line(ui.painter(), more, FontId::monospace(10.5), theme::FAINT, inner);
+                    ui.painter().galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, theme::FAINT);
+                }
+            }
+
+            ui.add_space(12.0);
+            theme::paragraph(ui, &view.note, FontId::proportional(10.5), theme::FAINT, 15.0);
+
+            ui.add_space(16.0);
+            // A fixed height keeps the row from stretching to the Area's cached size.
+            ui.allocate_ui_with_layout(vec2(inner, 30.0), Layout::right_to_left(Align::Center), |ui| {
+                let (label, enabled) = &view.confirm;
+                if theme::button(ui, label, theme::Kind::Primary, false, *enabled) {
+                    action = if view.finished { Action::Dismiss } else { Action::Confirm };
+                }
+                if let Some((label, enabled)) = view.cancel.as_ref() {
+                    ui.add_space(8.0);
+                    if theme::button(ui, label, theme::Kind::Ghost, false, *enabled) {
+                        action = Action::Dismiss;
+                    }
+                }
+            });
+        });
+
+    action
+}
+
+fn entry_row(ui: &mut Ui, width: f32, row: &Row) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    let painter = ui.painter().with_clip_rect(rect);
+
+    let arrow = "→";
+    let arrow_width = painter.layout_no_wrap(arrow.to_owned(), FontId::proportional(10.5), theme::FAINT).size().x;
+    let half = ((width - 16.0 - arrow_width - 12.0) / 2.0).max(20.0);
+
+    let color = if row.conflict { theme::WARN } else { theme::INK };
+    let from = theme::single_line(&painter, &row.from, FontId::monospace(10.5), color, half);
+    let to = theme::single_line(&painter, &row.to, FontId::monospace(10.5), color, half);
+
+    painter.galley(pos2(rect.left(), rect.center().y - from.size().y / 2.0), from, color);
+    theme::tracked(&painter, pos2(rect.left() + half + 8.0, rect.center().y - 7.0), arrow, FontId::proportional(10.5), theme::FAINT, 0.0);
+    painter.galley(pos2(rect.left() + half + 8.0 + arrow_width + 12.0, rect.center().y - to.size().y / 2.0), to, color);
+}
+
+fn view(library: &Library) -> View {
+    let flow = library.rename.as_ref().expect("checked by show");
+    let scope = match flow.scope {
+        RenameScope::Selected => "selected takes",
+        RenameScope::All => "all takes",
+    };
+    let sub = format!("Template {} · {scope}", library.template);
+    let safety = "Takeflow only changes file names. Video contents are never edited, encoded, moved or deleted. Renames run through temporary names so nothing is overwritten.";
+
+    if let Some(report) = flow.report.as_ref() {
+        return result_view(report);
+    }
+
+    if let Some(error) = flow.error.as_ref() {
+        return View {
+            title: "Rename failed".to_string(),
+            sub: "No files were changed.".to_string(),
+            banner: Some(("Takeflow stopped before renaming".to_string(), error.clone(), theme::BAD)),
+            rows: Vec::new(),
+            more: None,
+            confirm: ("Close".to_string(), true),
+            cancel: None,
+            note: safety.to_string(),
+            finished: true,
+        };
+    }
+
+    let conflicts = flow.conflicts();
+    let actionable = flow.actionable();
+    let entries = flow.plan.as_ref().map(|plan| plan.entries.clone()).unwrap_or_default();
+    let blocked = conflicts > 0;
+    let nothing = !blocked && !entries.is_empty() && actionable == 0;
+
+    let title = if blocked {
+        format!("{conflicts} filename conflict{}", if conflicts == 1 { "" } else { "s" })
+    } else if nothing {
+        "Nothing to rename".to_string()
+    } else {
+        format!("Rename {actionable} file{}?", if actionable == 1 { "" } else { "s" })
+    };
+
+    let banner = if blocked {
+        let first = entries.iter().find(|entry| matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid));
+        let detail = first.and_then(|entry| entry.detail.clone()).unwrap_or_else(|| "Two files would end up with the same name.".to_string());
+        Some(("Blocked until names are unique".to_string(), detail, theme::WARN))
+    } else if nothing {
+        Some(("These files already match this template".to_string(), "Change the name template or select different takes.".to_string(), theme::MUTED))
+    } else {
+        None
+    };
+
+    let rows =
+        entries.iter().take(5).map(|entry| Row { from: entry.from.clone(), to: entry.to.clone(), conflict: entry.conflict != PlanConflict::None }).collect();
+    let more = if entries.len() > 5 { Some(format!("and {} more…", entries.len() - 5)) } else { None };
+
+    let confirm_label = if flow.running { "Renaming…".to_string() } else { format!("Rename {actionable} file{}", if actionable == 1 { "" } else { "s" }) };
+
+    View {
+        title,
+        sub,
+        banner,
+        rows,
+        more,
+        confirm: (confirm_label, !flow.running && !blocked && actionable > 0),
+        cancel: Some(("Cancel".to_string(), !flow.running)),
+        note: safety.to_string(),
+        finished: false,
+    }
+}
+
+fn result_view(report: &RenameReport) -> View {
+    let failed = report.failed.len();
+    let banner = if failed > 0 {
+        let detail = report.failed.first().map(|failure| failure.error.clone()).unwrap_or_default();
+        ("Some files kept their original names".to_string(), detail, theme::WARN)
+    } else {
+        ("Every planned file was renamed".to_string(), "Video contents were never touched.".to_string(), theme::OK)
+    };
+
+    View {
+        title: format!("{} renamed · {failed} failed", report.renamed.len()),
+        sub: format!("Finished in {} ms · original names are preserved for anything that failed.", report.duration_ms),
+        banner: Some(banner),
+        rows: report.failed.iter().map(|failure| Row { from: failure.file_name.clone(), to: failure.error.clone(), conflict: true }).collect(),
+        more: None,
+        confirm: ("Done".to_string(), true),
+        cancel: None,
+        note: "Nothing was overwritten and no temporary files were left behind. Rescan to see the folder as it is now.".to_string(),
+        finished: true,
+    }
+}
