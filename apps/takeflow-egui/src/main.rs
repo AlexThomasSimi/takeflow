@@ -1,22 +1,31 @@
-//! Takeflow, phase 1 of the pure-Rust UI: an egui/wgpu window with an acrylic DWM
-//! backdrop, the aurora gradient blurred offscreen, and one glass card on top.
+//! Takeflow, phase 2 of the pure-Rust UI: the sidebar and the take library from
+//! `apps/takeflow`, rebuilt on egui + wgpu and wired to `takeflow-core`.
 //!
-//! This is a side-by-side reference against the shipped Tauri window in
-//! `apps/takeflow`. It has no library behind it yet: it proves the look is
-//! reproducible without HTML, CSS or a webview.
+//! The look is the same as the shipped Tauri window because every value is ported
+//! from `apps/takeflow/ui/styles.css`: the aurora and its blur (see `glass`), the
+//! DWM acrylic behind the window (see `backdrop`), and the glass cards, chips and
+//! rows (see `theme`). There is still no HTML, CSS, JavaScript or webview.
+//!
+//! What this window does: scan a folder through core, group takes into sessions,
+//! preview the rename plan, and remember the folder, gap and template in the same
+//! config file as the Tauri app. Renaming itself (and the MCP card) is not wired
+//! here yet.
 
 mod backdrop;
+mod format;
 mod glass;
+mod list;
+mod sidebar;
+mod state;
+mod theme;
 
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Stroke, StrokeKind};
+use std::time::Duration;
 
-// Straight out of apps/takeflow/ui/styles.css.
-const INK: Color32 = Color32::from_rgb(0xed, 0xf4, 0xfd);
-const MUTED: Color32 = Color32::from_rgb(0x8b, 0x99, 0xad);
-const FAINT: Color32 = Color32::from_rgb(0x6b, 0x7a, 0x8f);
-const ACCENT: Color32 = Color32::from_rgb(0x8f, 0xe1, 0xff);
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, FontId, Rect, Shape, Stroke, StrokeKind};
+use state::Library;
 
-const TITLEBAR_HEIGHT: f32 = 44.0;
+const TITLEBAR_HEIGHT: f32 = 52.0;
+const SIDEBAR_WIDTH: f32 = 320.0;
 
 fn main() -> eframe::Result<()> {
     // wgpu's default backend order reaches for Vulkan first, and the Intel UHD 620
@@ -45,11 +54,13 @@ fn main() -> eframe::Result<()> {
 struct Takeflow {
     glass: glass::Glass,
     backdrop: Option<backdrop::Backdrop>,
+    library: Library,
+    booted: bool,
 }
 
 impl Takeflow {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self { glass: glass::Glass::new(cc), backdrop: None }
+        Self { glass: glass::Glass::new(cc), backdrop: None, library: Library::new(), booted: false }
     }
 
     fn titlebar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) {
@@ -58,18 +69,61 @@ impl Takeflow {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
         if drag.double_clicked() {
-            let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
         }
 
         let painter = ui.painter();
-        painter.text(pos2(bar.left() + 20.0, bar.center().y), Align2::LEFT_CENTER, "Takeflow", FontId::proportional(13.0), INK);
-        painter.text(pos2(bar.left() + 84.0, bar.center().y + 0.5), Align2::LEFT_CENTER, "Rust UI prototype", FontId::proportional(11.5), FAINT);
 
-        window_button(ui, "window-minimize", bar.right() - 52.0, bar.center().y, Glyph::Minimize, |ctx| {
+        // .mark: 22px accent square with a play glyph.
+        let mark = Rect::from_min_size(pos2(bar.left() + 18.0, bar.center().y - 11.0), vec2(22.0, 22.0));
+        painter.rect_filled(mark, CornerRadius::same(7), theme::ACCENT);
+        painter.add(Shape::convex_polygon(
+            vec![
+                pos2(mark.center().x - 3.2, mark.center().y - 4.6),
+                pos2(mark.center().x + 4.4, mark.center().y),
+                pos2(mark.center().x - 3.2, mark.center().y + 4.6),
+            ],
+            theme::DEEP,
+            Stroke::NONE,
+        ));
+
+        let name = painter.layout_no_wrap("Takeflow".to_owned(), FontId::proportional(14.5), theme::INK);
+        painter.galley(pos2(mark.right() + 9.0, bar.center().y - name.size().y / 2.0), name.clone(), theme::INK);
+
+        let tag = painter.layout_no_wrap("recording organizer".to_owned(), FontId::proportional(11.0), theme::FAINT);
+        painter.galley(pos2(mark.right() + 9.0 + name.size().x + 9.0, bar.center().y - tag.size().y / 2.0), tag, theme::FAINT);
+
+        // .path-chip: the current folder, centred and truncated.
+        let label = self.library.folder.clone().unwrap_or_else(|| "No recording folder selected".to_string());
+        let max_width = (bar.width() * 0.62).min(560.0);
+        let galley = theme::single_line(painter, &label, FontId::proportional(11.5), theme::MUTED, max_width - 28.0);
+        let chip = Rect::from_center_size(pos2(bar.center().x, bar.center().y), vec2(galley.size().x + 28.0, 26.0));
+        painter.rect_filled(chip, CornerRadius::same(9), Color32::from_white_alpha(15));
+        painter.rect_stroke(chip, CornerRadius::same(9), Stroke::new(1.0, Color32::from_white_alpha(13)), StrokeKind::Inside);
+        painter.galley(pos2(chip.center().x - galley.size().x / 2.0, chip.center().y - galley.size().y / 2.0), galley, theme::MUTED);
+
+        window_button(ui, "window-minimize", bar.right() - 92.0, bar.center().y, Glyph::Minimize, |ctx| {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true))
         });
-        window_button(ui, "window-close", bar.right() - 20.0, bar.center().y, Glyph::Close, |ctx| ctx.send_viewport_cmd(egui::ViewportCommand::Close));
+        window_button(ui, "window-maximize", bar.right() - 58.0, bar.center().y, Glyph::Maximize, |ctx| {
+            let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+        });
+        window_button(ui, "window-close", bar.right() - 24.0, bar.center().y, Glyph::Close, |ctx| ctx.send_viewport_cmd(egui::ViewportCommand::Close));
+    }
+
+    fn toast(&self, ui: &mut egui::Ui, screen: Rect) {
+        let Some(toast) = self.library.toast.as_ref() else {
+            return;
+        };
+        let painter = ui.painter();
+        let color = if toast.bad { theme::BAD } else { theme::INK };
+        let galley = theme::single_line(painter, &toast.text, FontId::proportional(11.5), color, (screen.width() * 0.6).max(120.0));
+        let rect = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 44.0), vec2(galley.size().x + 28.0, 34.0));
+        painter.rect_filled(rect, CornerRadius::same(11), Color32::from_rgba_unmultiplied(4, 8, 14, 235));
+        painter.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, Color32::from_white_alpha(36)), StrokeKind::Inside);
+        painter.galley(pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0), galley, color);
     }
 }
 
@@ -85,6 +139,10 @@ impl eframe::App for Takeflow {
         if self.backdrop.is_none() {
             self.backdrop = Some(backdrop::apply(frame));
         }
+        if !self.booted {
+            self.booted = true;
+            self.library.boot();
+        }
 
         let screen = ui.max_rect();
         let texture = self.glass.texture(screen.size(), ctx.pixels_per_point());
@@ -95,34 +153,59 @@ impl eframe::App for Takeflow {
         let titlebar = Rect::from_min_max(screen.min, pos2(screen.right(), screen.top() + TITLEBAR_HEIGHT));
         self.titlebar(ui, &ctx, titlebar);
 
-        let card = Rect::from_center_size(screen.center(), vec2(500.0, 344.0));
-        glass_card(ui.painter(), card);
-        card_text(ui.painter(), card, self.backdrop);
+        self.library.poll();
+        if self.library.busy() || self.library.toast.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+
+        let body = Rect::from_min_max(pos2(screen.left(), titlebar.bottom()), screen.max);
+        let sidebar_rect = Rect::from_min_max(body.min, pos2(body.left() + SIDEBAR_WIDTH, body.bottom()));
+        let content_rect = Rect::from_min_max(pos2(body.left() + SIDEBAR_WIDTH, body.top()), body.max);
+
+        // .sidebar { padding: 2px 18px 16px }
+        let sidebar_inner =
+            Rect::from_min_max(pos2(sidebar_rect.left() + 18.0, sidebar_rect.top() + 2.0), pos2(sidebar_rect.right() - 18.0, sidebar_rect.bottom() - 16.0));
+        let backdrop_label = self.backdrop.map(backdrop::Backdrop::label).unwrap_or("not applied yet");
+        ui.scope_builder(egui::UiBuilder::new().max_rect(sidebar_inner), |ui| sidebar::show(ui, &mut self.library, backdrop_label));
+
+        // .content { padding: 2px 22px 10px }
+        let content_inner =
+            Rect::from_min_max(pos2(content_rect.left() + 22.0, content_rect.top() + 2.0), pos2(content_rect.right() - 22.0, content_rect.bottom() - 10.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content_inner), |ui| list::show(ui, &mut self.library));
+
+        self.toast(ui, screen);
     }
 }
 
 #[derive(Clone, Copy)]
 enum Glyph {
     Minimize,
+    Maximize,
     Close,
 }
 
 fn window_button(ui: &mut egui::Ui, id: &str, center_x: f32, center_y: f32, glyph: Glyph, on_click: impl FnOnce(&egui::Context)) {
     let ctx = ui.ctx().clone();
-    let rect = Rect::from_center_size(pos2(center_x, center_y), vec2(30.0, 26.0));
+    let rect = Rect::from_center_size(pos2(center_x, center_y), vec2(32.0, 30.0));
     let response = ui.interact(rect, ui.scope_id().with(id), egui::Sense::click());
     let painter = ui.painter();
 
+    let closing = matches!(glyph, Glyph::Close);
     if response.hovered() {
-        painter.rect_filled(rect, CornerRadius::same(7), Color32::from_white_alpha(18));
+        let fill = if closing { Color32::from_rgb(0xc8, 0x3c, 0x3c) } else { Color32::from_white_alpha(26) };
+        painter.rect_filled(rect, CornerRadius::same(8), fill);
     }
 
-    let color = if response.hovered() { INK } else { MUTED };
+    let color = if response.hovered() { theme::INK } else { theme::MUTED };
     let stroke = Stroke::new(1.2, color);
     let center = rect.center();
     match glyph {
         Glyph::Minimize => {
             painter.line_segment([pos2(center.x - 5.0, center.y + 4.0), pos2(center.x + 5.0, center.y + 4.0)], stroke);
+        }
+        Glyph::Maximize => {
+            let box_rect = Rect::from_center_size(center, vec2(10.4, 10.4));
+            painter.rect_stroke(box_rect, CornerRadius::same(1), stroke, StrokeKind::Inside);
         }
         Glyph::Close => {
             painter.line_segment([pos2(center.x - 4.5, center.y - 4.5), pos2(center.x + 4.5, center.y + 4.5)], stroke);
@@ -133,68 +216,4 @@ fn window_button(ui: &mut egui::Ui, id: &str, center_x: f32, center_y: f32, glyp
     if response.clicked() {
         on_click(&ctx);
     }
-}
-
-/// The `.glass` rule: gradient fill, 1px border, inset highlight and drop shadow.
-/// The CSS gradient is approximated with two stacked fills because egui draws flat
-/// shapes; the blur behind the card is already in the backdrop texture.
-fn glass_card(painter: &egui::Painter, rect: Rect) {
-    for (spread, alpha) in [(30.0, 8u8), (16.0, 14), (0.0, 24)] {
-        let shadow = Rect::from_min_max(rect.min + vec2(-spread, 18.0 - spread * 0.4), rect.max + vec2(spread, 18.0 + spread * 0.8));
-        painter.rect_filled(shadow, CornerRadius::same(18), Color32::from_black_alpha(alpha));
-    }
-
-    painter.rect_filled(rect, CornerRadius::same(18), Color32::from_white_alpha(18));
-
-    let sheen = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + rect.height() * 0.62));
-    painter.rect_filled(sheen, CornerRadius { nw: 18, ne: 18, sw: 0, se: 0 }, Color32::from_white_alpha(9));
-
-    painter.rect_stroke(rect, CornerRadius::same(18), Stroke::new(1.0, Color32::from_white_alpha(36)), StrokeKind::Inside);
-
-    let highlight = Rect::from_min_max(pos2(rect.left() + 16.0, rect.top() + 1.0), pos2(rect.right() - 16.0, rect.top() + 2.0));
-    painter.rect_filled(highlight, CornerRadius::same(1), Color32::from_white_alpha(51));
-
-    let base = Rect::from_min_max(pos2(rect.left() + 16.0, rect.bottom() - 2.0), pos2(rect.right() - 16.0, rect.bottom() - 1.0));
-    painter.rect_filled(base, CornerRadius::same(1), Color32::from_black_alpha(64));
-}
-
-fn card_text(painter: &egui::Painter, rect: Rect, backdrop: Option<backdrop::Backdrop>) {
-    let pad = 24.0;
-    let left = rect.left() + pad;
-    let mut y = rect.top() + pad;
-
-    painter.text(pos2(left, y), Align2::LEFT_TOP, "Takeflow", FontId::proportional(24.0), INK);
-    y += 34.0;
-    painter.text(pos2(left, y), Align2::LEFT_TOP, "Pure Rust UI — phase 1", FontId::proportional(13.0), ACCENT);
-    y += 20.0;
-    painter.text(pos2(left, y), Align2::LEFT_TOP, "Same aurora, same glass, no webview.", FontId::proportional(12.5), MUTED);
-
-    y += 26.0;
-    painter.line_segment([pos2(left, y), pos2(rect.right() - pad, y)], Stroke::new(1.0, Color32::from_white_alpha(20)));
-
-    y += 18.0;
-    let rows = [
-        ("backdrop", backdrop.map(|backdrop| backdrop.label()).unwrap_or("not applied yet")),
-        ("aurora", "procedural gradient, gaussian blur, wgpu"),
-        ("card", "egui rounded rect, inset 1px highlight"),
-    ];
-    for (label, value) in rows {
-        painter.text(pos2(left, y + 1.0), Align2::LEFT_TOP, label, FontId::monospace(10.0), FAINT);
-        painter.text(pos2(left + 76.0, y), Align2::LEFT_TOP, value, FontId::proportional(12.0), INK);
-        y += 22.0;
-    }
-
-    let mut x = left;
-    for label in ["egui 0.37", "wgpu 30", "no webview"] {
-        x += chip(painter, pos2(x, rect.bottom() - pad - 26.0), label) + 8.0;
-    }
-}
-
-fn chip(painter: &egui::Painter, at: egui::Pos2, label: &str) -> f32 {
-    let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(11.5), ACCENT);
-    let rect = Rect::from_min_size(at, vec2(galley.size().x + 22.0, 26.0));
-    painter.rect_filled(rect, CornerRadius::same(9), Color32::from_rgba_unmultiplied(143, 225, 255, 20));
-    painter.rect_stroke(rect, CornerRadius::same(9), Stroke::new(1.0, Color32::from_rgba_unmultiplied(143, 225, 255, 55)), StrokeKind::Inside);
-    painter.galley(rect.left_top() + vec2(11.0, 5.5), galley, ACCENT);
-    rect.width()
 }

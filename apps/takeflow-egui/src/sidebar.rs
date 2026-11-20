@@ -1,0 +1,209 @@
+//! The sidebar from `apps/takeflow/ui/index.html`: recording folder, session gap,
+//! name template and the ffprobe status, as glass cards.
+//!
+//! The automation (MCP) card is the one panel left out of this pass: it shows a
+//! client config snippet rather than library state, and the endpoint itself lives
+//! in `takeflow-mcp`, not core.
+
+use eframe::egui::{self, vec2, Align, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Ui};
+use takeflow_core::{NumberingScope, GAP_CHOICES};
+
+use crate::format;
+use crate::state::Library;
+use crate::theme;
+
+const TOKENS: [&str; 9] = ["{n}", "{nn}", "{fps}", "{duration}", "{resolution}", "{codec}", "{date}", "{time}", "{session}"];
+
+pub fn show(ui: &mut Ui, library: &mut Library, backdrop: &str) {
+    egui::ScrollArea::vertical().id_salt("takeflow-sidebar").auto_shrink([false; 2]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 12.0);
+        ui.set_width(ui.available_width());
+
+        folder_card(ui, library);
+        gap_card(ui, library);
+        template_card(ui, library);
+        probe_card(ui, library);
+        footer(ui, backdrop);
+    });
+}
+
+fn folder_card(ui: &mut Ui, library: &mut Library) {
+    let outer = theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        theme::panel_label(ui, "RECORDING FOLDER");
+        ui.add_space(8.0);
+
+        let title = library.folder.as_deref().map(format::folder_label).unwrap_or_else(|| "Choose folder".to_string());
+        let path = library.folder.clone().unwrap_or_else(|| "Point Takeflow at your OBS recordings".to_string());
+        if theme::folder_block(ui, &title, &path) {
+            if let Some(picked) = pick_folder() {
+                library.set_folder(picked);
+            }
+        }
+
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let enabled = library.folder.is_some() && !library.scanning;
+            if theme::button(ui, "Rescan", theme::Kind::Ghost, true, enabled) {
+                library.start_scan();
+            }
+            ui.add_space(4.0);
+
+            let meta = if library.scanning {
+                if library.probed > 0 {
+                    format!("probing {}…", library.probed)
+                } else {
+                    "scanning…".to_string()
+                }
+            } else if library.folder.is_some() {
+                format!("{} videos", library.recordings.len())
+            } else {
+                "not scanned".to_string()
+            };
+            ui.label(RichText::new(meta).size(10.5).color(theme::FAINT));
+        });
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn gap_card(ui: &mut Ui, library: &mut Library) {
+    let outer = theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        theme::panel_label(ui, "SESSION GAP");
+        ui.add_space(8.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for gap in GAP_CHOICES {
+                if theme::chip(ui, &format!("{gap} min"), library.gap == gap) {
+                    library.set_gap(gap);
+                }
+            }
+        });
+
+        ui.add_space(9.0);
+        theme::paragraph(
+            ui,
+            &format!("A new session starts when two takes are more than {} minutes apart.", library.gap),
+            FontId::proportional(11.0),
+            theme::MUTED,
+            16.0,
+        );
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn template_card(ui: &mut Ui, library: &mut Library) {
+    let outer = theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        theme::panel_label(ui, "NAME TEMPLATE");
+        ui.add_space(8.0);
+
+        let response = template_input(ui, &mut library.template);
+        if response.changed() {
+            library.template_edited();
+        }
+
+        if !library.template.contains("{n}") {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Include {n} so every take gets a unique number.").size(10.5).color(theme::WARN));
+        }
+
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for token in TOKENS {
+                if theme::mono_chip(ui, token, false) {
+                    library.token_inserted(token);
+                }
+            }
+        });
+
+        ui.add_space(10.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(16.0, 8.0);
+            if theme::radio(ui, "Number across folder", library.numbering == NumberingScope::Global) {
+                library.set_numbering(NumberingScope::Global);
+            }
+            if theme::radio(ui, "Restart per session", library.numbering == NumberingScope::Session) {
+                library.set_numbering(NumberingScope::Session);
+            }
+        });
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn probe_card(ui: &mut Ui, library: &mut Library) {
+    let outer = theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.horizontal(|ui| {
+            theme::panel_label(ui, "FFPROBE");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (text, color) = if library.probe.available {
+                    ("ready", theme::OK)
+                } else if library.probe.error.is_some() {
+                    ("missing", theme::BAD)
+                } else {
+                    ("checking", theme::MUTED)
+                };
+                ui.label(RichText::new(text).size(10.0).color(color).strong());
+            });
+        });
+
+        ui.add_space(6.0);
+        let detail = library.probe.path.clone().or_else(|| library.probe.error.clone()).unwrap_or_else(|| "Checking for ffprobe…".to_string());
+        theme::paragraph(ui, &detail, FontId::monospace(10.5), theme::FAINT, 15.0);
+
+        ui.add_space(8.0);
+        if theme::button(ui, "Locate ffprobe…", theme::Kind::Ghost, true, true) {
+            if let Some(picked) = pick_ffprobe() {
+                library.use_ffprobe(picked);
+            }
+        }
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn footer(ui: &mut Ui, backdrop: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+    let painter = ui.painter();
+    theme::tracked(painter, rect.left_top() + vec2(2.0, 2.0), "Names only · contents never touched", FontId::proportional(10.0), theme::FAINT, 0.1);
+    theme::tracked(painter, rect.left_top() + vec2(2.0, 16.0), &format!("backdrop · {backdrop}"), FontId::proportional(10.0), theme::FAINT, 0.1);
+}
+
+/// `.template-input`, with the same dark field and accent focus ring.
+fn template_input(ui: &mut Ui, value: &mut String) -> egui::Response {
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(4, 8, 14, 184);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, theme::white(26));
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, theme::accent(140));
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme::accent(140));
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(9);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(9);
+        visuals.widgets.active.corner_radius = CornerRadius::same(9);
+        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(143, 225, 255, 70);
+
+        ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(9, 7)).font(egui::TextStyle::Monospace))
+    })
+    .inner
+}
+
+fn pick_folder() -> Option<String> {
+    rfd::FileDialog::new().set_title("Choose your OBS recording folder").pick_folder().map(|path| path.to_string_lossy().to_string())
+}
+
+fn pick_ffprobe() -> Option<String> {
+    let dialog = rfd::FileDialog::new().set_title("Locate ffprobe");
+    #[cfg(windows)]
+    let dialog = dialog.add_filter("ffprobe", &["exe"]);
+    dialog.pick_file().map(|path| path.to_string_lossy().to_string())
+}

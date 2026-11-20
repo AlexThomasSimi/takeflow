@@ -1,0 +1,338 @@
+//! The content column from `apps/takeflow/ui/index.html`: the "Library" head with
+//! its four stats, the selection toolbar, and the take list grouped into session
+//! cards. Row text comes from the plan that `takeflow-core` builds, so the
+//! "New name" column is the real preview, not a guess.
+
+use std::collections::{HashMap, HashSet};
+
+use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui};
+use takeflow_core::{PlanConflict, PlanEntry, Recording, RenamePlan, Session};
+
+use crate::format;
+use crate::state::Library;
+use crate::theme;
+
+pub fn show(ui: &mut Ui, library: &mut Library) {
+    head(ui, library);
+    toolbar(ui, library);
+    if let Some(error) = library.plan_error.clone() {
+        ui.add_space(6.0);
+        theme::banner(ui, "Preview unavailable", &error, theme::BAD);
+    }
+
+    ui.add_space(4.0);
+    egui::ScrollArea::vertical().id_salt("takeflow-library").auto_shrink([false; 2]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 10.0);
+        ui.set_width(ui.available_width());
+        list_body(ui, library);
+    });
+}
+
+fn head(ui: &mut Ui, library: &Library) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 58.0), Sense::hover());
+    let painter = ui.painter();
+    let top = rect.top() + 2.0;
+
+    painter.text(pos2(rect.left(), top), Align2::LEFT_TOP, "Library", FontId::proportional(25.0), theme::INK);
+
+    let subtitle = match library.folder.as_deref() {
+        Some(folder) => format!("{} · sorted by date created", format::folder_label(folder)),
+        None => "Choose a folder to see your takes grouped into sessions".to_string(),
+    };
+    let subtitle = theme::single_line(painter, &subtitle, FontId::proportional(11.5), theme::MUTED, width * 0.6);
+    painter.galley(pos2(rect.left(), top + 31.0), subtitle, theme::MUTED);
+
+    let duration: f64 = library.recordings.iter().filter_map(|recording| recording.media.as_ref().and_then(|media| media.duration_sec)).sum();
+    let size: u64 = library.recordings.iter().map(|recording| recording.size_bytes).sum();
+    let stats = [
+        ("SIZE", if size > 0 { format::format_bytes(size) } else { "—".to_string() }),
+        ("RUNTIME", format::format_runtime(duration)),
+        ("SESSIONS", library.sessions.len().to_string()),
+        ("RECORDINGS", library.recordings.len().to_string()),
+    ];
+
+    let mut right = rect.right();
+    for (label, value) in stats.iter().rev() {
+        let value_galley = painter.layout_no_wrap(value.clone(), FontId::proportional(17.0), theme::INK);
+        let label_galley = painter.layout_no_wrap((*label).to_string(), FontId::proportional(9.0), theme::FAINT);
+        let width = value_galley.size().x.max(label_galley.size().x);
+
+        painter.galley(pos2(right - value_galley.size().x, top), value_galley, theme::INK);
+        painter.galley(pos2(right - label_galley.size().x, top + 22.0), label_galley, theme::FAINT);
+        right -= width + 26.0;
+    }
+}
+
+fn toolbar(ui: &mut Ui, library: &mut Library) {
+    let total = library.recordings.len();
+    let chosen = library.selected.len();
+    let all = total > 0 && chosen == total;
+
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    let box_rect = Rect::from_min_size(pos2(rect.left() + 2.0, rect.center().y - 7.5), vec2(15.0, 15.0));
+
+    if total > 0 && theme::checkbox_at(ui, box_rect, all, "select-all") {
+        library.select_all();
+    }
+
+    let painter = ui.painter();
+    let label = if chosen > 0 { format!("{chosen} selected") } else { "Select all".to_string() };
+    let galley = painter.layout_no_wrap(label, FontId::proportional(11.5), theme::MUTED);
+    painter.galley(pos2(box_rect.right() + 8.0, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::MUTED);
+
+    if library.skipped > 0 {
+        let text = format!("{} non-video file{} ignored", library.skipped, if library.skipped == 1 { "" } else { "s" });
+        let galley = painter.layout_no_wrap(text, FontId::proportional(10.5), theme::FAINT);
+        painter.galley(pos2(box_rect.right() + 8.0 + galley.size().x + 12.0, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::FAINT);
+    }
+}
+
+fn list_body(ui: &mut Ui, library: &mut Library) {
+    if library.scanning && library.recordings.is_empty() {
+        empty(ui, "Reading your folder…", "Scanning video files and reading metadata with ffprobe.", None, library);
+        return;
+    }
+
+    if library.recordings.is_empty() {
+        let has_folder = library.folder.is_some();
+        let (title, body) = if has_folder {
+            (
+                "No recordings here yet",
+                "Takeflow looks for .mp4, .mkv, .mov, .avi, .webm and .m4v files in this folder. Record a take, hit Rescan, and it will appear here grouped by session.",
+            )
+        } else {
+            (
+                "Start with your OBS folder",
+                "Takeflow scans video files, reads their metadata with ffprobe and groups takes into sessions by the time between them. Your files stay exactly as they are.",
+            )
+        };
+        empty(ui, title, body, Some(if has_folder { "Choose a different folder" } else { "Choose recording folder" }), library);
+        return;
+    }
+
+    let plan: HashMap<&str, &PlanEntry> = library.plan.as_ref().map(entries_by_path).unwrap_or_default();
+    let mut actions: Vec<(String, bool)> = Vec::new();
+
+    for index in 0..library.sessions.len() {
+        let session = &library.sessions[index];
+        let all_selected = !session.recordings.is_empty() && session.recordings.iter().all(|recording| library.selected.contains(&recording.path));
+        session_card(ui, session, all_selected, &library.selected, &plan, &mut actions);
+    }
+
+    for (path, selected) in actions {
+        if selected {
+            library.selected.insert(path);
+        } else {
+            library.selected.remove(&path);
+        }
+    }
+}
+
+fn entries_by_path(plan: &RenamePlan) -> HashMap<&str, &PlanEntry> {
+    plan.entries.iter().map(|entry| (entry.path.as_str(), entry)).collect()
+}
+
+fn session_card(
+    ui: &mut Ui,
+    session: &Session,
+    all_selected: bool,
+    selected: &HashSet<String>,
+    plan: &HashMap<&str, &PlanEntry>,
+    actions: &mut Vec<(String, bool)>,
+) {
+    let duration: f64 = session.recordings.iter().filter_map(|recording| recording.media.as_ref().and_then(|media| media.duration_sec)).sum();
+    let meta = format!(
+        "{} take{}{}",
+        session.recordings.len(),
+        if session.recordings.len() == 1 { "" } else { "s" },
+        if duration > 0.0 { format!(" · {}", format::format_clock(Some(duration))) } else { String::new() }
+    );
+
+    let outer = theme::glass(18, egui::Margin { left: 0, right: 0, top: 10, bottom: 12 }).show(ui, |ui| {
+        let width = ui.available_width();
+        ui.set_width(width);
+        // Rows and header place themselves; no gaps between allocations.
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let columns = Columns::new(width);
+
+        // Session head: checkbox, title, range, take count.
+        let (header, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
+        let box_rect = Rect::from_min_size(pos2(header.left() + 12.0, header.center().y - 7.5), vec2(15.0, 15.0));
+        let id = ui.scope_id().with(("session", session.index));
+        if theme::checkbox_at(ui, box_rect, all_selected, id) {
+            for recording in &session.recordings {
+                actions.push((recording.path.clone(), !all_selected));
+            }
+        }
+
+        let painter = ui.painter();
+        let title_x = box_rect.right() + 10.0;
+        let title_galley = painter.layout_no_wrap(format!("Session {}", session.index + 1), FontId::proportional(12.5), theme::INK);
+        painter.galley(pos2(title_x, header.center().y - title_galley.size().y / 2.0), title_galley.clone(), theme::INK);
+
+        let meta_galley = painter.layout_no_wrap(meta, FontId::proportional(10.5), theme::FAINT);
+        painter.galley(pos2(header.right() - 12.0 - meta_galley.size().x, header.center().y - meta_galley.size().y / 2.0), meta_galley.clone(), theme::FAINT);
+
+        let range_x = title_x + title_galley.size().x + 10.0;
+        let range_width = (header.right() - 12.0 - meta_galley.size().x - 10.0 - range_x).max(10.0);
+        let range =
+            theme::single_line(painter, &format::format_session_range(session.start_ms, session.end_ms), FontId::proportional(11.0), theme::MUTED, range_width);
+        painter.galley(pos2(range_x, header.center().y - range.size().y / 2.0), range, theme::MUTED);
+
+        // Column head.
+        let (head, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
+        let painter = ui.painter();
+        for (index, label) in ["", "ORIGINAL FILE", "DATE CREATED", "VIDEO", "LENGTH", "NEW NAME"].iter().enumerate() {
+            theme::tracked(painter, pos2(head.left() + columns.x[index], head.top() + 2.0), label, FontId::proportional(9.0), theme::FAINT, 0.55);
+        }
+
+        for recording in &session.recordings {
+            let is_selected = selected.contains(&recording.path);
+            let (row, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
+            if response.clicked() {
+                actions.push((recording.path.clone(), !is_selected));
+            }
+
+            let painter = ui.painter();
+            if is_selected {
+                painter.rect_filled(row, CornerRadius::same(8), Color32::from_rgba_unmultiplied(143, 225, 255, 26));
+            } else if response.hovered() {
+                painter.rect_filled(row, CornerRadius::same(8), Color32::from_white_alpha(12));
+            }
+
+            let box_rect = Rect::from_center_size(pos2(row.left() + columns.x[0] + columns.w[0] / 2.0, row.center().y), vec2(15.0, 15.0));
+            theme::paint_checkbox(painter, box_rect, is_selected, false);
+
+            row_cells(painter, &columns, row, recording, plan.get(recording.path.as_str()).copied());
+        }
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &Recording, entry: Option<&PlanEntry>) {
+    let stack_top = row.center().y - 11.0;
+    // `columns.x` is relative to the card; the card starts where the row starts.
+    let left = row.left();
+
+    let name = theme::single_line(painter, &recording.file_name, FontId::proportional(12.5), theme::INK, columns.w[1]);
+    painter.galley(pos2(left + columns.x[1], stack_top - 2.0), name.clone(), theme::INK);
+
+    let meta = if recording.probe_error.is_some() {
+        format!("{} · metadata unavailable", format::format_bytes(recording.size_bytes))
+    } else {
+        format::format_bytes(recording.size_bytes)
+    };
+    let sub = theme::single_line(painter, &meta, FontId::proportional(10.0), theme::FAINT, columns.w[1]);
+    painter.galley(pos2(left + columns.x[1], stack_top + name.size().y + 1.0), sub, theme::FAINT);
+
+    let date = theme::single_line(painter, &format::format_created(recording.created_at_ms), FontId::proportional(11.0), theme::MUTED, columns.w[2]);
+    painter.galley(pos2(left + columns.x[2], row.center().y - date.size().y / 2.0), date, theme::MUTED);
+
+    let video = theme::single_line(painter, &format::media_summary(recording), FontId::proportional(11.0), theme::MUTED, columns.w[3]);
+    painter.galley(pos2(left + columns.x[3], stack_top - 2.0), video.clone(), theme::MUTED);
+    let fps = theme::single_line(painter, &format::fps_label(recording), FontId::proportional(10.0), theme::FAINT, columns.w[3]);
+    painter.galley(pos2(left + columns.x[3], stack_top + video.size().y + 1.0), fps, theme::FAINT);
+
+    let length = theme::single_line(
+        painter,
+        &format::format_clock(recording.media.as_ref().and_then(|media| media.duration_sec)),
+        FontId::proportional(11.0),
+        theme::MUTED,
+        columns.w[4],
+    );
+    painter.galley(pos2(left + columns.x[4], row.center().y - length.size().y / 2.0), length, theme::MUTED);
+
+    let (new_name, color, detail) = match entry {
+        Some(entry) => {
+            let conflict = matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid);
+            (entry.to.clone(), if conflict { theme::WARN } else { theme::INK }, if conflict { entry.detail.clone() } else { None })
+        }
+        None => ("—".to_string(), theme::MUTED, None),
+    };
+
+    let target = theme::single_line(painter, &new_name, FontId::proportional(11.5), color, columns.w[5]);
+    painter.galley(pos2(left + columns.x[5], stack_top - 2.0), target.clone(), color);
+
+    if let Some(detail) = detail {
+        let note = theme::single_line(painter, &detail, FontId::proportional(9.5), theme::WARN, columns.w[5]);
+        painter.galley(pos2(left + columns.x[5], stack_top + target.size().y + 1.0), note, theme::WARN);
+    }
+}
+
+/// `.row-head, .row { grid-template-columns: 18px minmax(0,1fr) 162px 156px 64px minmax(0,1.15fr) }`.
+struct Columns {
+    x: [f32; 6],
+    w: [f32; 6],
+}
+
+impl Columns {
+    fn new(width: f32) -> Self {
+        let pad = 12.0;
+        let gap = 12.0;
+        let fixed = pad * 2.0 + 18.0 + 162.0 + 156.0 + 64.0 + gap * 5.0;
+        let flexible = (width - fixed).max(140.0);
+        let name = flexible * (1.0 / 2.15);
+        let widths = [18.0, name, 162.0, 156.0, 64.0, flexible - name];
+
+        let mut x = [0.0; 6];
+        let mut cursor = pad;
+        for (index, size) in widths.iter().enumerate() {
+            x[index] = cursor;
+            cursor += size + gap;
+        }
+        Self { x, w: widths }
+    }
+}
+
+fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &mut Library) {
+    let width = ui.available_width();
+    let height = ui.available_height().max(360.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let center_x = rect.center().x;
+
+    let (body_height, title_height) = {
+        let painter = ui.painter();
+
+        let badge_center = pos2(center_x, rect.top() + 74.0);
+        painter.circle_filled(badge_center, 26.0, Color32::from_rgba_unmultiplied(143, 225, 255, 41));
+        painter.circle_stroke(badge_center, 26.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(143, 225, 255, 56)));
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(badge_center.x - 3.5, badge_center.y - 7.0),
+                pos2(badge_center.x + 7.0, badge_center.y),
+                pos2(badge_center.x - 3.5, badge_center.y + 7.0),
+            ],
+            theme::ACCENT,
+            egui::Stroke::NONE,
+        ));
+
+        let title_galley = painter.layout_no_wrap(title.to_owned(), FontId::proportional(19.0), theme::INK);
+        painter.galley(pos2(center_x - title_galley.size().x / 2.0, rect.top() + 118.0), title_galley.clone(), theme::INK);
+
+        let body_width = width.min(520.0);
+        let mut job = egui::text::LayoutJob::default();
+        job.append(body, 0.0, egui::TextFormat { font_id: FontId::proportional(12.0), color: theme::MUTED, line_height: Some(19.0), ..Default::default() });
+        job.wrap = egui::text::TextWrapping { max_width: body_width, max_rows: usize::MAX, break_anywhere: false, overflow_character: None };
+        let body_galley = painter.layout_job(job);
+        let body_top = rect.top() + 118.0 + title_galley.size().y + 12.0;
+        painter.galley(pos2(center_x - body_galley.size().x / 2.0, body_top), body_galley.clone(), theme::MUTED);
+
+        (body_galley.size().y, title_galley.size().y)
+    };
+
+    let action_top = rect.top() + 118.0 + title_height + 12.0 + body_height + 22.0;
+    if let Some(label) = action {
+        if theme::button_at(ui, pos2(center_x, action_top + 15.0), label, theme::Kind::Primary, false) {
+            if let Some(picked) = rfd::FileDialog::new().set_title("Choose your OBS recording folder").pick_folder() {
+                library.set_folder(picked.to_string_lossy().to_string());
+            }
+        }
+    }
+
+    let foot = "Read-only scan · Session grouping · Safe two-step rename · MCP automation";
+    let painter = ui.painter();
+    let foot_galley = painter.layout_no_wrap(foot.to_owned(), FontId::proportional(10.5), theme::FAINT);
+    painter.galley(pos2(center_x - foot_galley.size().x / 2.0, action_top + 52.0), foot_galley, theme::FAINT);
+}

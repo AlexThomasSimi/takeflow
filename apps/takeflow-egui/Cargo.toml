@@ -14,6 +14,10 @@ path = "src/main.rs"
 [dependencies]
 eframe = "0.37"
 bytemuck = { version = "1", features = ["derive"] }
+takeflow-core = { path = "../../crates/takeflow-core" }
+chrono = { workspace = true }
+# Native folder/file pickers for the sidebar (Win32, macOS, XDG portal on Linux).
+rfd = "0.15"
 
 # Only the Windows acrylic path needs to reach the raw window handle.
 [target.'cfg(windows)'.dependencies]
