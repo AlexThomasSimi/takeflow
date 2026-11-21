@@ -3234,7 +3234,7 @@ dependencies = [
 
 [[package]]
 name = "takeflow"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytemuck",
  "chrono",
@@ -3246,7 +3246,7 @@ dependencies = [
 
 [[package]]
 name = "takeflow-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -3257,7 +3257,7 @@ dependencies = [
 
 [[package]]
 name = "takeflow-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "serde",

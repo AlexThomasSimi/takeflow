@@ -9,7 +9,7 @@ Unicode True
   !define SOURCE_DIR "..\..\target\release"
 !endif
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1.0"
+  !define APP_VERSION "0.2.0"
 !endif
 !ifndef OUT_FILE
   !define OUT_FILE "Takeflow_${APP_VERSION}_x64-setup.exe"
@@ -37,6 +37,8 @@ ShowInstDetails show
 Section "Takeflow (required)" SEC_MAIN
   SectionIn RO
   SetOutPath "$INSTDIR"
+  ; Per-user install: shortcuts and the registry belong to the person running it.
+  SetShellVarContext current
 
   File "${SOURCE_DIR}\takeflow.exe"
   File "${SOURCE_DIR}\takeflow-mcp.exe"
@@ -54,10 +56,12 @@ Section "Takeflow (required)" SEC_MAIN
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "NoRepair" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "EstimatedSize" 8000
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "EstimatedSize" 12000
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "InstallLocation" "$INSTDIR"
 SectionEnd
 
 Section "Uninstall"
+  SetShellVarContext current
   Delete "$INSTDIR\takeflow.exe"
   Delete "$INSTDIR\takeflow-mcp.exe"
   Delete "$INSTDIR\uninstall.exe"
