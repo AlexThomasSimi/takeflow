@@ -68,5 +68,4 @@ cannot construct a rename that the core has not already planned.
 `crates/takeflow-core/tests/` covers naming, scanning, session grouping,
 settings and rename safety (conflicts, duplicates, missing sources, partial
 application). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
-shapes. `scripts/test.mjs` runs `cargo test --workspace --all-targets` and fails
-if zero tests execute.
+shapes. `cargo test --workspace --all-targets` is the only entry point.

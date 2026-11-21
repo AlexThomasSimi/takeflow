@@ -26,7 +26,6 @@ crates/takeflow-core/   scan, sessions, naming, plan, rename, settings, ffprobe
 crates/takeflow-mcp/    MCP server over stdio
 assets/icons/           app and installer icons
 packaging/windows/      takeflow.nsi (plain NSIS)
-scripts/test.mjs        npm test wrapper around cargo test
 docs/                   architecture notes
 ```
 
@@ -35,7 +34,6 @@ docs/                   architecture notes
 ```sh
 cargo build --release -p takeflow              # the whole app build
 cargo test --workspace --all-targets           # tests
-npm test                                       # same, with a summary line
 cargo fmt && cargo clippy --workspace --all-targets
 ```
 
@@ -55,8 +53,8 @@ change is seen by rebuilding and running `cargo run -p takeflow`.
    `crates/takeflow-core/src/rename.rs`: conflicts, duplicate targets and missing
    sources must still abort before the first file is touched. Add a test in
    `tests/rename_safety.rs` for any new rule.
-4. **No npm, bundler or server in the app build path.** `package.json` exists
-   only to expose `npm test`.
+4. **No npm, bundler or server anywhere.** Cargo builds, tests and checks
+   everything; there is no `package.json` and no JavaScript to reintroduce one.
 5. **Offline.** No network calls, no telemetry, no updater, no account.
 6. **One window, one binary.** `apps/takeflow` is the only UI and builds as
    `takeflow.exe`; new behaviour lands there and in `crates/takeflow-core`, never
@@ -66,7 +64,7 @@ change is seen by rebuilding and running `cargo run -p takeflow`.
 
 ## Before you finish
 
-Run `cargo test --workspace --all-targets` (or `npm test`) and
+Run `cargo test --workspace --all-targets` and
 `cargo build --release -p takeflow`. If you touched the window, rebuild and say
 whether you actually looked at it — an untested visual change is an unverified
 one.

@@ -23,8 +23,8 @@ cargo build --release -p takeflow
 cargo test --workspace --all-targets
 ```
 
-`npm test` runs the same suite through `scripts/test.mjs`, which prints a single
-summary line and fails if no test actually ran.
+That is the whole test story: cargo is the only toolchain, and `package.json` is
+gone so nothing can quietly add a Node step back.
 
 ## House rules
 
