@@ -49,7 +49,12 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    (`TAKEFLOW_CONFIG_DIR` overrides it). A folder may carry its own name
    template (`presets`, keyed by `folder_key`); `effective_template` resolves
    that preset or falls back to the global `nameTemplate`, and both the preview
-   and the rename ask it — never the raw buffer the sidebar is editing.
+   and the rename ask it — never the raw buffer the sidebar is editing. The
+   MCP server asks the same function for the folder it is about to rename, so
+   an agent and the window always produce the same names; an explicit
+   `nameTemplate` argument is the only thing that overrides it. With a folder
+   open, the sidebar's "Edit global" switch sends edits to the global template
+   while that folder keeps its own preset.
 
 ## Why the split matters
 

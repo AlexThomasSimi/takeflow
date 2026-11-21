@@ -82,6 +82,9 @@ pub struct Library {
     /// Whether `template` has been typed into since the folder or settings load,
     /// which is what decides if an edit is worth writing back.
     template_dirty: bool,
+    /// Whether the template box is editing the global template instead of the
+    /// open folder's preset.
+    pub editing_global: bool,
     pub numbering: NumberingScope,
     pub scanning: bool,
     pub probed: usize,
@@ -114,6 +117,7 @@ impl Library {
             gap: settings.gap_minutes,
             template: effective_template(&settings, settings.folder.as_deref()).to_string(),
             template_dirty: false,
+            editing_global: false,
             numbering: settings.numbering,
             probe,
             settings,
@@ -311,7 +315,8 @@ impl Library {
             return;
         }
 
-        let options = PlanOptions { template: &self.template, numbering: self.numbering, gap_minutes: self.gap, only_paths: None };
+        let template = self.template_for_plan();
+        let options = PlanOptions { template: &template, numbering: self.numbering, gap_minutes: self.gap, only_paths: None };
         match preview_plan(Path::new(&folder), &self.recordings, &options) {
             Ok(plan) => {
                 self.plan = Some(plan);
@@ -337,6 +342,7 @@ impl Library {
         // The open folder decides which template is in effect.
         self.template = effective_template(&self.settings, Some(path.as_str())).to_string();
         self.template_dirty = false;
+        self.editing_global = false;
         self.selected.clear();
         self.report = None;
         self.report_is_undo = false;
@@ -419,14 +425,26 @@ impl Library {
         self.folder.as_deref().is_some_and(|folder| preset_for(&self.settings, folder).is_some())
     }
 
+    /// The template a rename would use right now. While the global template is
+    /// being edited, a folder that has its own preset still renames with it, so
+    /// the preview keeps matching what the rename will do.
+    fn template_for_plan(&self) -> String {
+        if self.editing_global && self.template_is_preset() {
+            effective_template(&self.settings, self.folder.as_deref()).to_string()
+        } else {
+            self.template.clone()
+        }
+    }
+
     /// Typing into the template makes it the open folder's own template; with no
-    /// folder open there is nothing to attach it to, so it stays global.
+    /// folder open there is nothing to attach it to, so it stays global. While
+    /// the global template is open for editing, the edit goes there instead.
     fn commit_template(&mut self) {
         if !self.template_dirty || !self.template.contains("{n}") {
             return;
         }
         let template = self.template.clone();
-        match self.folder.clone() {
+        match self.folder.clone().filter(|_| !self.editing_global) {
             Some(folder) => match save_preset(&folder, Some(&template)) {
                 Ok(settings) => self.settings = settings,
                 Err(error) => self.toast = Some(Toast::new(error, true)),
@@ -434,6 +452,26 @@ impl Library {
             None => self.persist(SettingsPatch { name_template: Some(template), ..Default::default() }),
         }
         self.template_dirty = false;
+    }
+
+    /// Switches the template box to the global template without dropping the
+    /// open folder's preset, so a folder can stay on its own names.
+    pub fn edit_global_template(&mut self) {
+        self.commit_template();
+        self.editing_global = true;
+        self.template = self.settings.name_template.clone();
+        self.template_dirty = false;
+        self.recompute_plan();
+        self.toast = Some(Toast::new("Editing the global template.", false));
+    }
+
+    /// Switches back to the template the open folder renames with.
+    pub fn edit_folder_template(&mut self) {
+        self.commit_template();
+        self.editing_global = false;
+        self.template = effective_template(&self.settings, self.folder.as_deref()).to_string();
+        self.template_dirty = false;
+        self.recompute_plan();
     }
 
     /// Drops the open folder's preset, so it uses the global template again.
@@ -444,6 +482,7 @@ impl Library {
         match save_preset(&folder, None) {
             Ok(settings) => {
                 self.settings = settings;
+                self.editing_global = false;
                 self.template = self.settings.name_template.clone();
                 self.template_dirty = false;
                 self.recompute_plan();

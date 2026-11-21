@@ -119,6 +119,52 @@ fn initialize_tools_and_full_rename_flow() {
 }
 
 #[test]
+fn tools_resolve_a_folder_preset_like_the_window() {
+    let (mut session, temp) = Session::start();
+    let recordings = temp.path().join("recordings");
+    let folder = recordings.to_string_lossy().to_string();
+
+    // A settings file as the window writes one: a global template plus a preset
+    // for this folder. The MCP server has to pick the preset.
+    let config = temp.path().join("config");
+    fs::create_dir_all(&config).expect("config dir");
+    let mut presets = serde_json::Map::new();
+    presets.insert(takeflow_core::folder_key(&folder), json!({ "nameTemplate": "preset {n}" }));
+    let settings = json!({
+        "folder": folder,
+        "gapMinutes": 15,
+        "nameTemplate": "global {n}",
+        "numbering": "global",
+        "presets": presets
+    });
+    fs::write(config.join("config.json"), settings.to_string()).expect("write config");
+
+    session.request(1, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} }));
+
+    let settings_text = text_of(&session.request(2, "tools/call", json!({ "name": "takeflow_get_settings", "arguments": {} })));
+    assert!(settings_text.contains("nameTemplate: preset {n}"), "{settings_text}");
+    assert!(settings_text.contains("globalTemplate: global {n}"), "{settings_text}");
+    assert!(settings_text.contains("templateScope: folder preset"), "{settings_text}");
+
+    let preview_text = text_of(&session.request(3, "tools/call", json!({ "name": "takeflow_preview_rename", "arguments": {} })));
+    assert!(preview_text.contains("preset 1.mp4"), "{preview_text}");
+    assert!(preview_text.contains("preset 2.mkv"), "{preview_text}");
+    assert!(!preview_text.contains("global "), "{preview_text}");
+
+    // An explicit template still wins over the preset.
+    let override_text =
+        text_of(&session.request(4, "tools/call", json!({ "name": "takeflow_preview_rename", "arguments": { "nameTemplate": "override {n}" } })));
+    assert!(override_text.contains("override 1.mp4"), "{override_text}");
+
+    let renamed_text = text_of(&session.request(5, "tools/call", json!({ "name": "takeflow_rename", "arguments": { "confirm": true } })));
+    assert!(renamed_text.contains("2 renamed"), "{renamed_text}");
+
+    let mut files: Vec<String> = fs::read_dir(&recordings).expect("read dir").flatten().map(|entry| entry.file_name().to_string_lossy().to_string()).collect();
+    files.sort();
+    assert_eq!(files, vec!["notes.txt", "preset 1.mp4", "preset 2.mkv"]);
+}
+
+#[test]
 fn unknown_methods_return_a_jsonrpc_error() {
     let (mut session, _temp) = Session::start();
     session.request(1, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} }));

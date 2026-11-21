@@ -143,23 +143,46 @@ fn template_card(ui: &mut Ui, library: &mut Library) {
 }
 
 /// Which template the box below is: the open folder's own, or the global one.
+/// With a folder open, the global template is one click away instead of the
+/// next keystroke silently becoming that folder's preset.
 fn template_scope(ui: &mut Ui, library: &mut Library) {
     let preset = library.template_is_preset();
     let folder = library.folder.as_deref().map(format::folder_label);
-    let (text, color) = match (&folder, preset) {
-        (Some(folder), true) => (format!("Saved for {folder}"), theme::OK),
-        (Some(_), false) => ("Global template (no preset for this folder)".to_string(), theme::FAINT),
-        (None, _) => ("Global template".to_string(), theme::FAINT),
+    let (text, color) = if library.editing_global {
+        match &folder {
+            Some(folder) if preset => (format!("Global template · {folder} keeps its own names"), theme::OK),
+            Some(folder) => (format!("Global template · used by {folder}"), theme::OK),
+            None => ("Global template".to_string(), theme::OK),
+        }
+    } else {
+        match (&folder, preset) {
+            (Some(folder), true) => (format!("Saved for {folder}"), theme::OK),
+            (Some(_), false) => ("Global template (no preset for this folder)".to_string(), theme::FAINT),
+            (None, _) => ("Global template".to_string(), theme::FAINT),
+        }
     };
 
+    // The scope line gets the full width, so a long folder name cannot run
+    // under the buttons; they sit on the next row.
+    ui.add(egui::Label::new(RichText::new(text).size(10.0).color(color)).truncate());
+    if folder.is_none() {
+        return;
+    }
+
+    ui.add_space(3.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(text).size(10.0).color(color));
-        if preset {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::button(ui, "Use global", theme::Kind::Ghost, true, true) {
-                    library.use_global_template();
-                }
-            });
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if library.editing_global {
+            if theme::button(ui, "Back to folder", theme::Kind::Ghost, true, true) {
+                library.edit_folder_template();
+            }
+        } else {
+            if preset && theme::button(ui, "Use global", theme::Kind::Ghost, true, true) {
+                library.use_global_template();
+            }
+            if theme::button(ui, "Edit global", theme::Kind::Ghost, true, true) {
+                library.edit_global_template();
+            }
         }
     });
 }
