@@ -164,6 +164,20 @@ fn tools_resolve_a_folder_preset_like_the_window() {
     assert_eq!(files, vec!["notes.txt", "preset 1.mp4", "preset 2.mkv"]);
 }
 
+// A hardcoded server version told agents about a build that never existed, so
+// both surfaces that name the version have to match the crate's.
+#[test]
+fn the_server_reports_the_crate_version() {
+    let (mut session, _temp) = Session::start();
+    let version = env!("CARGO_PKG_VERSION");
+
+    let initialize = session.request(1, "initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {} }));
+    assert_eq!(initialize["result"]["serverInfo"]["version"], version, "{initialize}");
+
+    let settings_text = text_of(&session.request(2, "tools/call", json!({ "name": "takeflow_get_settings", "arguments": {} })));
+    assert!(settings_text.contains(&format!("version: {version}")), "{settings_text}");
+}
+
 #[test]
 fn unknown_methods_return_a_jsonrpc_error() {
     let (mut session, _temp) = Session::start();

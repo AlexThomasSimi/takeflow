@@ -9,7 +9,9 @@ use takeflow_core::{
     NumberingScope, PlanOptions, ProbeStatus, Recording, SettingsPatch, GAP_CHOICES,
 };
 
-const SERVER_VERSION: &str = "1.0.0";
+// The version an agent sees in the handshake has to be the build it is actually
+// talking to, so it comes from the crate rather than a hand-kept constant.
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 struct Cache {
     folder: PathBuf,
@@ -138,7 +140,8 @@ fn tool_get_settings() -> Value {
         (None, None) => "global",
     };
     text_result(format!(
-        "folder: {}\ngapMinutes: {}\nnameTemplate: {}\nglobalTemplate: {}\ntemplateScope: {}\nnumbering: {}\nffprobe: {}\nconfig: {}",
+        "version: {}\nfolder: {}\ngapMinutes: {}\nnameTemplate: {}\nglobalTemplate: {}\ntemplateScope: {}\nnumbering: {}\nffprobe: {}\nconfig: {}",
+        SERVER_VERSION,
         folder.unwrap_or_else(|| "(not set)".to_string()),
         settings.gap_minutes,
         template,
