@@ -15,7 +15,7 @@ Cargo.toml              workspace: members, shared deps, release profile
 apps/takeflow/          the app
   src/main.rs           window, titlebar, toast; calls takeflow-core
   src/state.rs          the app's state: folder, scan, plan, rename, settings
-  src/sidebar.rs        folder, template, ffprobe, MCP card, footer
+  src/sidebar.rs        folder, template, ffprobe, About/diagnostics, MCP card, footer
   src/list.rs           sessions, rows, selection, the report banner
   src/modal.rs          rename preview and result dialog
   src/theme.rs          widgets, colours, fonts, glass surfaces

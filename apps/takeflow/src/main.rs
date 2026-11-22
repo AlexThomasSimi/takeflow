@@ -29,6 +29,11 @@ use state::Library;
 const TITLEBAR_HEIGHT: f32 = 52.0;
 const SIDEBAR_WIDTH: f32 = 320.0;
 
+/// The workspace version this window was built from. It is shown in the
+/// titlebar, in the sidebar's About card, and in the diagnostics block, so a bug
+/// report can name the build.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn main() -> eframe::Result<()> {
     // wgpu's default backend order reaches for Vulkan first, and the Intel UHD 620
     // Vulkan driver on this machine segfaults before eframe can report anything.
@@ -42,7 +47,7 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         viewport: egui::ViewportBuilder::default()
-            .with_title("Takeflow")
+            .with_title(format!("Takeflow {VERSION}"))
             .with_inner_size([1180.0, 680.0])
             .with_min_inner_size([820.0, 520.0])
             .with_decorations(false)
@@ -91,10 +96,17 @@ impl Takeflow {
         ));
 
         let name = painter.layout_no_wrap("Takeflow".to_owned(), FontId::proportional(14.5), theme::INK);
-        painter.galley(pos2(mark.right() + 9.0, bar.center().y - name.size().y / 2.0), name.clone(), theme::INK);
+        let name_pos = pos2(mark.right() + 9.0, bar.center().y - name.size().y / 2.0);
+        painter.galley(name_pos, name.clone(), theme::INK);
+
+        // The build, right beside the name: a screenshot then says which version
+        // is in it without opening anything.
+        let version = painter.layout_no_wrap(format!("v{VERSION}"), FontId::proportional(10.5), theme::FAINT);
+        let version_pos = pos2(name_pos.x + name.size().x + 7.0, bar.center().y - version.size().y / 2.0);
+        painter.galley(version_pos, version.clone(), theme::FAINT);
 
         let tag = painter.layout_no_wrap("recording organizer".to_owned(), FontId::proportional(11.0), theme::FAINT);
-        painter.galley(pos2(mark.right() + 9.0 + name.size().x + 9.0, bar.center().y - tag.size().y / 2.0), tag, theme::FAINT);
+        painter.galley(pos2(version_pos.x + version.size().x + 9.0, bar.center().y - tag.size().y / 2.0), tag, theme::FAINT);
 
         // .path-chip: the current folder, centred and truncated.
         let label = self.library.folder.clone().unwrap_or_else(|| "No recording folder selected".to_string());

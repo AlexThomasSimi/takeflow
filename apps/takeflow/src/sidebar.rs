@@ -25,6 +25,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, backdrop: &str) {
         template_card(ui, library);
         probe_card(ui, library);
         mcp_card(ui, library);
+        about_card(ui, library);
         footer(ui, backdrop);
     });
 }
@@ -300,6 +301,33 @@ fn mcp_card(ui: &mut Ui, library: &mut Library) {
                 library.open_data_folder();
             }
         });
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn about_card(ui: &mut Ui, library: &mut Library) {
+    let outer = theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+
+        ui.horizontal(|ui| {
+            theme::panel_label(ui, "ABOUT");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if theme::button(ui, "Copy diagnostics", theme::Kind::Ghost, true, true) {
+                    let diagnostics = library.diagnostics();
+                    ui.ctx().copy_text(diagnostics);
+                    library.notice("Diagnostics copied to the clipboard.", false);
+                }
+            });
+        });
+
+        ui.add_space(6.0);
+        ui.label(RichText::new(format!("Takeflow {}", crate::VERSION)).size(12.5).color(theme::INK));
+
+        ui.add_space(4.0);
+        let probe = library.probe.path.clone().unwrap_or_else(|| "ffprobe not found".to_string());
+        theme::paragraph(ui, &format!("ffprobe · {probe}"), FontId::monospace(10.0), theme::FAINT, 14.0);
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);

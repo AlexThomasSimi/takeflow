@@ -59,6 +59,9 @@ Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{du
   and can group the whole folder by game instead of by session, with every take of that game together
   no matter which day it was recorded. Files that carry neither, like OBS's numbered names, are
   reported as unidentified rather than guessed at, and the sidebar says how many takes were named.
+- **Says which build it is.** The version is in the titlebar and in the sidebar's About card, which
+  also copies a short diagnostics block — version, platform, the `ffprobe` that was resolved, and the
+  template in effect — so a bug report can be specific without hunting through the app.
 - **Agents can drive it.** [`crates/takeflow-mcp`](crates/takeflow-mcp) exposes the same core over
   MCP/stdio, so a client can scan, preview and rename under the same safety rules.
 

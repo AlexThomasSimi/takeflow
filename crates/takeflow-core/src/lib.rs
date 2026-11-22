@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod diagnostics;
 pub mod ffprobe;
 pub mod model;
 pub mod naming;
@@ -10,6 +11,7 @@ pub mod settings;
 pub mod undo;
 
 pub use apps::{app_key, assign_apps, detect_app, group_by_app, AppGroup, UNKNOWN_APP};
+pub use diagnostics::{diagnostics_text, Diagnostics};
 pub use ffprobe::{find_ffprobe, probe_media, probe_status, resolve_ffprobe};
 pub use model::*;
 pub use naming::{build_plan, render_template, sanitize_base_name, PreviewOptions, TemplateContext};

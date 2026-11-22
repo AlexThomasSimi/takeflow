@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    effective_template, group_by_app, group_into_sessions, load_settings, load_undo_from, preset_for, preview_plan, probe_status, read_library,
-    rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, AppGroup, NumberingScope, PlanConflict, PlanOptions, ProbeStatus,
-    Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
+    diagnostics_text, effective_template, group_by_app, group_into_sessions, load_settings, load_undo_from, preset_for, preview_plan, probe_status,
+    read_library, rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict,
+    PlanOptions, ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
 };
 
 enum ScanMessage {
@@ -379,6 +379,19 @@ impl Library {
     }
 
     /// `open_data_folder`: the config directory, so the settings file is reachable.
+    /// The bug-report block: this build, the ffprobe it resolved, and the
+    /// settings that change what a scan does. Built in core so it is testable.
+    pub fn diagnostics(&self) -> String {
+        diagnostics_text(&Diagnostics {
+            version: crate::VERSION,
+            settings: &self.settings,
+            folder: self.folder.as_deref(),
+            probe: &self.probe,
+            takes: self.recordings.len(),
+            skipped: self.skipped,
+        })
+    }
+
     pub fn open_data_folder(&mut self) {
         let path = takeflow_core::config_dir();
         match std::fs::create_dir_all(&path).and_then(|()| shell_open(&path)) {
