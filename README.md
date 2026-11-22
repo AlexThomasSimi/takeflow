@@ -65,7 +65,9 @@ cargo test --workspace --all-targets           # the suite
 
 Windows installers are attached to each [release](https://github.com/AlexThomasSimi/takeflow/releases/latest) — currently
 `Takeflow_0.2.0_x64-setup.exe`, with a `.sha256` beside it. It installs per-user (no admin) and is
-unsigned, so SmartScreen asks once before the first run.
+unsigned, so SmartScreen asks once before the first run. If you would rather not install anything,
+`Takeflow_0.2.0_x64-portable.zip` is the same app plus the MCP server: unzip it anywhere and run
+`takeflow.exe`.
 
 ## Layout
 
@@ -75,7 +77,7 @@ apps/takeflow           the app: egui window, shaders, shader-backed glass
 crates/takeflow-core    all product logic and the rename guarantees
 crates/takeflow-mcp     MCP server over stdio
 assets/icons            app and installer icons
-xtask/                  installer builder (writes NSIS, runs makensis)
+xtask/                  packaging: NSIS installer and portable zip
 docs/                   architecture notes and screenshots
 ```
 

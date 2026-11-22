@@ -41,12 +41,21 @@ jobs:
             --out-dir "$GITHUB_WORKSPACE/packaging/windows"
           ls -l packaging/windows/Takeflow_*.exe
 
+      - name: Build portable zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run -p xtask -- portable \
+            --source "$GITHUB_WORKSPACE/target/release" \
+            --out-dir "$GITHUB_WORKSPACE/packaging/windows"
+          ls -l packaging/windows/Takeflow_*-portable.zip
+
       - name: Checksum
         shell: bash
         run: |
           set -euo pipefail
           cd packaging/windows
-          for file in Takeflow_*_x64-setup.exe; do
+          for file in Takeflow_*_x64-setup.exe Takeflow_*-portable.zip; do
             sha256sum "$file" > "$file.sha256"
             cat "$file.sha256"
           done
@@ -57,5 +66,7 @@ jobs:
           files: |
             packaging/windows/Takeflow_*_x64-setup.exe
             packaging/windows/Takeflow_*_x64-setup.exe.sha256
+            packaging/windows/Takeflow_*-portable.zip
+            packaging/windows/Takeflow_*-portable.zip.sha256
           fail_on_unmatched_files: true
           generate_release_notes: true

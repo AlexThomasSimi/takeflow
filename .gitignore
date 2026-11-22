@@ -3,8 +3,10 @@ target/
 rust/target/
 *.pdb
 
-# Installer output
+# Packaging output
 packaging/windows/*.exe
+packaging/windows/*.zip
+packaging/windows/*.sha256
 
 # Local app state and scratch folders
 .freebuff/

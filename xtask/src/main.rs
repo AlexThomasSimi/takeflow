@@ -1,25 +1,27 @@
 //! Build tasks for Takeflow.
 //!
-//! `cargo run -p xtask -- installer` writes the NSIS script for the current
-//! workspace version and runs `makensis` on it. The installer definition lives in
-//! this Rust file so the repository has one implementation language: no `.nsi`
-//! file to keep in step with the version, and nothing else for a language
-//! breakdown to report.
+//! Two packaging targets, both defined here in Rust:
 //!
-//! The generated script is written next to nothing that is tracked: it goes into
-//! the temp directory, so a build leaves only the installer beside the binaries.
+//! * `cargo run -p xtask -- installer` writes an NSIS script for the current
+//!   workspace version and runs `makensis` on it.
+//! * `cargo run -p xtask -- portable` writes a portable `.zip` holding
+//!   `takeflow.exe`, `takeflow-mcp.exe` and a short README. It needs no extra
+//!   tooling at all, so a machine with only Cargo can produce it.
 //!
-//! `--source` defaults to `$CARGO_TARGET_DIR/release` when that is set, which keeps
-//! a redirected build directory working without an extra flag.
+//! The generated NSIS script goes to the temp directory, so a packaging run
+//! leaves only the artifacts beside the binaries. Both targets read the version
+//! from `[workspace.package]`, so an artifact cannot drift from the binaries.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-const USAGE: &str = "usage: cargo run -p xtask -- installer [--source DIR] [--out-dir DIR] [--makensis EXE]";
+use chrono::{Datelike, Timelike};
 
-/// Filled in by [`write_script`]: the two binaries, the icon, the version and the
+const USAGE: &str = "usage: cargo run -p xtask -- <installer|portable> [--source DIR] [--out-dir DIR] [--makensis EXE]";
+
+/// Filled in by [`write_script`]: the binaries, the icon, the version and the
 /// output path, all absolute so the script does not depend on a working directory.
 const SCRIPT: &str = r#"Unicode True
 
@@ -85,75 +87,69 @@ Section "Uninstall"
 SectionEnd
 "#;
 
+/// What a portable build tells the person who unzips it.
+const PORTABLE_README: &str = "Takeflow {version} - portable build
+
+Unzip anywhere and run takeflow.exe. Nothing is installed: no shortcuts, no
+registry entries. The only state Takeflow keeps is its settings file under
+%APPDATA%\\Takeflow, which the app writes the first time you open a folder.
+
+takeflow-mcp.exe is the MCP server for agents. It speaks MCP over stdio, so
+point your client at this file, for example:
+
+  { \"mcpServers\": { \"takeflow\": { \"command\": \"<this folder>\\\\takeflow-mcp.exe\" } } }
+
+Video metadata needs ffprobe on PATH. Without it, recordings still list; the
+resolution, frame rate and length columns stay blank.
+
+This build is unsigned, so SmartScreen may ask once before the first launch.
+";
+
+struct Options {
+    source: PathBuf,
+    out_dir: PathBuf,
+    makensis: Option<PathBuf>,
+    version: String,
+}
+
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
-    match args.next().as_deref() {
-        Some("installer") => {
-            let rest: Vec<String> = args.collect();
-            match installer(&rest) {
-                Ok(path) => {
-                    println!("installer: {}", path.display());
-                    ExitCode::SUCCESS
-                }
-                Err(message) => {
-                    eprintln!("installer: {message}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
+    let task = args.next();
+    let rest: Vec<String> = args.collect();
+
+    let result = match task.as_deref() {
+        Some("installer") => installer(&rest),
+        Some("portable") => portable(&rest),
         _ => {
             eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match result {
+        Ok(path) => {
+            println!("built {}", path.display());
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("{message}");
             ExitCode::FAILURE
         }
     }
 }
 
 fn installer(raw: &[String]) -> Result<PathBuf, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().ok_or("xtask does not sit inside the workspace")?.to_path_buf();
-
-    let mut source: Option<PathBuf> = None;
-    let mut out_dir: Option<PathBuf> = None;
-    let mut makensis: Option<PathBuf> = None;
-
-    let mut i = 0;
-    while i < raw.len() {
-        let flag = raw[i].as_str();
-        let value = raw.get(i + 1).ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
-        match flag {
-            "--source" => source = Some(PathBuf::from(value)),
-            "--out-dir" => out_dir = Some(PathBuf::from(value)),
-            "--makensis" => makensis = Some(PathBuf::from(value)),
-            other => return Err(format!("unknown argument {other}\n{USAGE}")),
-        }
-        i += 2;
-    }
-
-    let source = source.unwrap_or_else(|| match env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) => PathBuf::from(dir).join("release"),
-        None => root.join("target").join("release"),
-    });
-    let out_dir = out_dir.unwrap_or_else(|| root.join("packaging").join("windows"));
-    let version = workspace_version(&root.join("Cargo.toml"))?;
-
-    for binary in ["takeflow.exe", "takeflow-mcp.exe"] {
-        let path = source.join(binary);
-        if !path.is_file() {
-            return Err(format!("{} is missing: run `cargo build --release -p takeflow -p takeflow-mcp` first", path.display()));
-        }
-    }
-
-    fs::create_dir_all(&out_dir).map_err(|err| format!("cannot create {}: {err}", out_dir.display()))?;
-    let out = out_dir.join(format!("Takeflow_{version}_x64-setup.exe"));
-
-    let icon = root.join("assets").join("icons").join("icon.ico");
+    let options = Options::parse(raw)?;
+    let out = options.out_dir.join(format!("Takeflow_{}_x64-setup.exe", options.version));
+    let icon = workspace_root().join("assets").join("icons").join("icon.ico");
     if !icon.is_file() {
         return Err(format!("installer icon is missing at {}", icon.display()));
     }
 
-    let script_path = write_script(&source, &icon, &out, &version)?;
-    let makensis = makensis_path(makensis)?;
+    let script_path = write_script(&options.source, &icon, &out, &options.version)?;
+    let makensis = makensis_path(options.makensis)?;
 
-    println!("installer: {} {version}", makensis.display());
+    println!("installer: {} {}", makensis.display(), options.version);
     let status = Command::new(&makensis).arg("-V2").arg(&script_path).status().map_err(|err| format!("cannot run {}: {err}", makensis.display()))?;
     if !status.success() {
         return Err(format!("makensis failed ({status}) on {}", script_path.display()));
@@ -163,6 +159,69 @@ fn installer(raw: &[String]) -> Result<PathBuf, String> {
     }
 
     Ok(out)
+}
+
+/// A zip with both binaries and a README, written by hand so packaging needs no
+/// crate and no external archiver: store-only entries, which every unzipper reads.
+fn portable(raw: &[String]) -> Result<PathBuf, String> {
+    let options = Options::parse(raw)?;
+    let out = options.out_dir.join(format!("Takeflow_{}_x64-portable.zip", options.version));
+
+    let entries = [
+        ("takeflow.exe", read_binary(&options.source, "takeflow.exe")?),
+        ("takeflow-mcp.exe", read_binary(&options.source, "takeflow-mcp.exe")?),
+        ("README.txt", PORTABLE_README.replace("{version}", &options.version).into_bytes()),
+    ];
+
+    write_zip(&out, &entries)?;
+    Ok(out)
+}
+
+fn read_binary(source: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let path = source.join(name);
+    fs::read(&path).map_err(|err| format!("cannot read {} ({err}): run `cargo build --release -p takeflow -p takeflow-mcp` first", path.display()))
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask does not sit inside the workspace").to_path_buf()
+}
+
+impl Options {
+    fn parse(raw: &[String]) -> Result<Self, String> {
+        let root = workspace_root();
+        let mut source: Option<PathBuf> = None;
+        let mut out_dir: Option<PathBuf> = None;
+        let mut makensis: Option<PathBuf> = None;
+
+        let mut i = 0;
+        while i < raw.len() {
+            let flag = raw[i].as_str();
+            let value = raw.get(i + 1).ok_or_else(|| format!("{flag} needs a value\n{USAGE}"))?;
+            match flag {
+                "--source" => source = Some(PathBuf::from(value)),
+                "--out-dir" => out_dir = Some(PathBuf::from(value)),
+                "--makensis" => makensis = Some(PathBuf::from(value)),
+                other => return Err(format!("unknown argument {other}\n{USAGE}")),
+            }
+            i += 2;
+        }
+
+        let source = source.unwrap_or_else(|| match env::var_os("CARGO_TARGET_DIR") {
+            Some(dir) => PathBuf::from(dir).join("release"),
+            None => root.join("target").join("release"),
+        });
+        let out_dir = out_dir.unwrap_or_else(|| root.join("packaging").join("windows"));
+        fs::create_dir_all(&out_dir).map_err(|err| format!("cannot create {}: {err}", out_dir.display()))?;
+
+        for binary in ["takeflow.exe", "takeflow-mcp.exe"] {
+            let path = source.join(binary);
+            if !path.is_file() {
+                return Err(format!("{} is missing: run `cargo build --release -p takeflow -p takeflow-mcp` first", path.display()));
+            }
+        }
+
+        Ok(Self { source, out_dir, makensis, version: workspace_version(&root.join("Cargo.toml"))? })
+    }
 }
 
 fn write_script(source: &Path, icon: &Path, out: &Path, version: &str) -> Result<PathBuf, String> {
@@ -211,8 +270,8 @@ fn makensis_path(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
     Err("makensis not found: install NSIS, put it on PATH, or pass --makensis".to_string())
 }
 
-/// Reads `version` out of `[workspace.package]`, so the installer cannot drift
-/// from the binaries the way a hard-coded string would.
+/// Reads `version` out of `[workspace.package]`, so a package cannot drift from
+/// the binaries the way a hard-coded string would.
 fn workspace_version(manifest: &Path) -> Result<String, String> {
     let text = fs::read_to_string(manifest).map_err(|err| format!("cannot read {}: {err}", manifest.display()))?;
     let mut in_workspace_package = false;
@@ -231,4 +290,98 @@ fn workspace_version(manifest: &Path) -> Result<String, String> {
         }
     }
     Err(format!("no [workspace.package] version in {}", manifest.display()))
+}
+
+fn write_zip(path: &Path, entries: &[(&str, Vec<u8>)]) -> Result<(), String> {
+    let (time, date) = dos_timestamp();
+    let mut archive = Vec::new();
+    let mut central = Vec::new();
+
+    for (name, data) in entries {
+        let offset = archive.len() as u32;
+        let crc = crc32(data);
+        let size = data.len() as u32;
+
+        put_u32(&mut archive, LOCAL_HEADER);
+        put_u16(&mut archive, 20);
+        put_u16(&mut archive, 0);
+        put_u16(&mut archive, STORE);
+        put_u16(&mut archive, time);
+        put_u16(&mut archive, date);
+        put_u32(&mut archive, crc);
+        put_u32(&mut archive, size);
+        put_u32(&mut archive, size);
+        put_u16(&mut archive, name.len() as u16);
+        put_u16(&mut archive, 0);
+        archive.extend_from_slice(name.as_bytes());
+        archive.extend_from_slice(data);
+
+        put_u32(&mut central, CENTRAL_HEADER);
+        put_u16(&mut central, 20);
+        put_u16(&mut central, 20);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, STORE);
+        put_u16(&mut central, time);
+        put_u16(&mut central, date);
+        put_u32(&mut central, crc);
+        put_u32(&mut central, size);
+        put_u32(&mut central, size);
+        put_u16(&mut central, name.len() as u16);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 0);
+        put_u16(&mut central, 0);
+        put_u32(&mut central, 0);
+        put_u32(&mut central, offset);
+        central.extend_from_slice(name.as_bytes());
+    }
+
+    let central_offset = archive.len() as u32;
+    let central_size = central.len() as u32;
+    archive.extend_from_slice(&central);
+
+    put_u32(&mut archive, END_OF_CENTRAL);
+    put_u16(&mut archive, 0);
+    put_u16(&mut archive, 0);
+    put_u16(&mut archive, entries.len() as u16);
+    put_u16(&mut archive, entries.len() as u16);
+    put_u32(&mut archive, central_size);
+    put_u32(&mut archive, central_offset);
+    put_u16(&mut archive, 0);
+
+    fs::write(path, archive).map_err(|err| format!("cannot write {}: {err}", path.display()))
+}
+
+const LOCAL_HEADER: u32 = 0x0403_4b50;
+const CENTRAL_HEADER: u32 = 0x0201_4b50;
+const END_OF_CENTRAL: u32 = 0x0605_4b50;
+/// Method 0: stored, so no compressor has to agree with this file.
+const STORE: u16 = 0;
+
+fn put_u16(out: &mut Vec<u8>, value: u16) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+/// MS-DOS time and date, which is what a zip header carries.
+fn dos_timestamp() -> (u16, u16) {
+    let now = chrono::Local::now();
+    let time = ((now.hour() as u16) << 11) | ((now.minute() as u16) << 5) | (now.second() as u16 / 2);
+    let date = (((now.year() - 1980) as u16) << 9) | ((now.month() as u16) << 5) | now.day() as u16;
+    (time, date)
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for byte in data {
+        crc ^= u32::from(*byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+        }
+    }
+    !crc
 }

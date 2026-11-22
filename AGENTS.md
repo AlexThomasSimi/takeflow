@@ -25,7 +25,7 @@ apps/takeflow/          the app
 crates/takeflow-core/   scan, sessions, naming, plan, rename, settings, ffprobe
 crates/takeflow-mcp/    MCP server over stdio
 assets/icons/           app and installer icons
-xtask/                  installer builder: writes the NSIS script, runs makensis
+xtask/                  packaging: writes the NSIS script (runs makensis) and the portable zip
 docs/                   architecture notes
 ```
 
@@ -36,6 +36,7 @@ cargo build --release -p takeflow              # the whole app build
 cargo test --workspace --all-targets           # tests
 cargo fmt && cargo clippy --workspace --all-targets
 cargo run -p xtask -- installer                 # Windows installer, after a release build
+cargo run -p xtask -- portable                  # portable zip, needs no extra tooling
 ```
 
 Build output goes to `target/` unless `CARGO_TARGET_DIR` says otherwise. The

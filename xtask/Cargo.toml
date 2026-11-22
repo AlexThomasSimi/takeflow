@@ -8,3 +8,4 @@ publish = false
 description = "Build tasks for Takeflow: writes the Windows installer"
 
 [dependencies]
+chrono = { workspace = true }
