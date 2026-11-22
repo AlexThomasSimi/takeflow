@@ -17,7 +17,7 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 * Custom titlebar drawn in Rust, with real glass: aurora and blur shaders in the window and the
   platform acrylic behind it, plus resize, maximize and minimize.
 * `takeflow-mcp`: scan, plan and rename over stdio for agent workflows.
-* Windows installer (NSIS), release and test builds.
+* Windows portable build, release and test builds.
 
 ## Next
 
@@ -28,7 +28,7 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 ## Later, if it earns its place
 
 * Additional platforms. The core and the window are portable and build on macOS and
-  Linux; the platform blur and the installer are Windows-first today.
+  Linux; the platform blur is Windows-first today.
 * A watched folder that offers a plan when new recordings land, without ever
   renaming on its own.
 * Richer `takeflow-mcp` tools once agent clients commonly support them.

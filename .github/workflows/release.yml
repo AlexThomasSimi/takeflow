@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 jobs:
-  installer:
-    name: windows installer
+  portable:
+    name: windows portable zip
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,23 +23,6 @@ jobs:
 
       - name: Build release binaries
         run: cargo build --release --locked -p takeflow -p takeflow-mcp
-
-      - name: Install NSIS
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
-            choco install nsis --no-progress -y
-          }
-          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-
-      - name: Build installer
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo run -p xtask -- installer \
-            --source "$GITHUB_WORKSPACE/target/release" \
-            --out-dir "$GITHUB_WORKSPACE/packaging/windows"
-          ls -l packaging/windows/Takeflow_*.exe
 
       - name: Build portable zip
         shell: bash
@@ -55,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           cd packaging/windows
-          for file in Takeflow_*_x64-setup.exe Takeflow_*-portable.zip; do
+          for file in Takeflow_*-portable.zip; do
             sha256sum "$file" > "$file.sha256"
             cat "$file.sha256"
           done
@@ -64,8 +47,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            packaging/windows/Takeflow_*_x64-setup.exe
-            packaging/windows/Takeflow_*_x64-setup.exe.sha256
             packaging/windows/Takeflow_*-portable.zip
             packaging/windows/Takeflow_*-portable.zip.sha256
           fail_on_unmatched_files: true

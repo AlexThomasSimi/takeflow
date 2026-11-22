@@ -1,91 +1,20 @@
 //! Build tasks for Takeflow.
 //!
-//! Two packaging targets, both defined here in Rust:
+//! `cargo run -p xtask -- portable` writes `Takeflow_<version>_x64-portable.zip`
+//! holding `takeflow.exe`, `takeflow-mcp.exe` and a short README.
 //!
-//! * `cargo run -p xtask -- installer` writes an NSIS script for the current
-//!   workspace version and runs `makensis` on it.
-//! * `cargo run -p xtask -- portable` writes a portable `.zip` holding
-//!   `takeflow.exe`, `takeflow-mcp.exe` and a short README. It needs no extra
-//!   tooling at all, so a machine with only Cargo can produce it.
-//!
-//! The generated NSIS script goes to the temp directory, so a packaging run
-//! leaves only the artifacts beside the binaries. Both targets read the version
-//! from `[workspace.package]`, so an artifact cannot drift from the binaries.
+//! Packaging needs nothing but Cargo. The zip is written here, store-only, so no
+//! archiver and no installer toolchain is involved, and the version comes from
+//! `[workspace.package]` so an artifact cannot drift from the binaries.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use chrono::{Datelike, Timelike};
 
-const USAGE: &str = "usage: cargo run -p xtask -- <installer|portable> [--source DIR] [--out-dir DIR] [--makensis EXE]";
-
-/// Filled in by [`write_script`]: the binaries, the icon, the version and the
-/// output path, all absolute so the script does not depend on a working directory.
-const SCRIPT: &str = r#"Unicode True
-
-!include "MUI2.nsh"
-
-Name "Takeflow"
-OutFile "@OUTFILE@"
-InstallDir "$LOCALAPPDATA\Programs\Takeflow"
-InstallDirRegKey HKCU "Software\Takeflow" "InstallDir"
-RequestExecutionLevel user
-SetCompressor /SOLID lzma
-ShowInstDetails show
-
-!define MUI_ICON "@ICON@"
-!define MUI_UNICON "@ICON@"
-!define MUI_ABORTWARNING
-
-!insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_DIRECTORY
-!insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_UNPAGE_CONFIRM
-!insertmacro MUI_UNPAGE_INSTFILES
-!insertmacro MUI_LANGUAGE "English"
-
-Section "Takeflow (required)" SEC_MAIN
-  SectionIn RO
-  SetOutPath "$INSTDIR"
-  ; Per-user install: shortcuts and the registry belong to the person running it.
-  SetShellVarContext current
-
-  File "@SOURCE@\takeflow.exe"
-  File "@SOURCE@\takeflow-mcp.exe"
-
-  WriteUninstaller "$INSTDIR\uninstall.exe"
-
-  CreateShortCut "$SMPROGRAMS\Takeflow.lnk" "$INSTDIR\takeflow.exe"
-  CreateShortCut "$DESKTOP\Takeflow.lnk" "$INSTDIR\takeflow.exe"
-
-  WriteRegStr HKCU "Software\Takeflow" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayName" "Takeflow"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayVersion" "@VERSION@"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "Publisher" "Takeflow"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "DisplayIcon" "$INSTDIR\takeflow.exe"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "InstallLocation" "$INSTDIR"
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "NoModify" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "NoRepair" 1
-  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow" "EstimatedSize" 12000
-SectionEnd
-
-Section "Uninstall"
-  SetShellVarContext current
-  Delete "$INSTDIR\takeflow.exe"
-  Delete "$INSTDIR\takeflow-mcp.exe"
-  Delete "$INSTDIR\uninstall.exe"
-  RMDir "$INSTDIR"
-
-  Delete "$SMPROGRAMS\Takeflow.lnk"
-  Delete "$DESKTOP\Takeflow.lnk"
-
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Takeflow"
-  DeleteRegKey HKCU "Software\Takeflow"
-SectionEnd
-"#;
+const USAGE: &str = "usage: cargo run -p xtask -- portable [--source DIR] [--out-dir DIR]";
 
 /// What a portable build tells the person who unzips it.
 const PORTABLE_README: &str = "Takeflow {version} - portable build
@@ -108,7 +37,6 @@ This build is unsigned, so SmartScreen may ask once before the first launch.
 struct Options {
     source: PathBuf,
     out_dir: PathBuf,
-    makensis: Option<PathBuf>,
     version: String,
 }
 
@@ -118,7 +46,6 @@ fn main() -> ExitCode {
     let rest: Vec<String> = args.collect();
 
     let result = match task.as_deref() {
-        Some("installer") => installer(&rest),
         Some("portable") => portable(&rest),
         _ => {
             eprintln!("{USAGE}");
@@ -138,31 +65,6 @@ fn main() -> ExitCode {
     }
 }
 
-fn installer(raw: &[String]) -> Result<PathBuf, String> {
-    let options = Options::parse(raw)?;
-    let out = options.out_dir.join(format!("Takeflow_{}_x64-setup.exe", options.version));
-    let icon = workspace_root().join("assets").join("icons").join("icon.ico");
-    if !icon.is_file() {
-        return Err(format!("installer icon is missing at {}", icon.display()));
-    }
-
-    let script_path = write_script(&options.source, &icon, &out, &options.version)?;
-    let makensis = makensis_path(options.makensis)?;
-
-    println!("installer: {} {}", makensis.display(), options.version);
-    let status = Command::new(&makensis).arg("-V2").arg(&script_path).status().map_err(|err| format!("cannot run {}: {err}", makensis.display()))?;
-    if !status.success() {
-        return Err(format!("makensis failed ({status}) on {}", script_path.display()));
-    }
-    if !out.is_file() {
-        return Err(format!("makensis ran but {} is missing", out.display()));
-    }
-
-    Ok(out)
-}
-
-/// A zip with both binaries and a README, written by hand so packaging needs no
-/// crate and no external archiver: store-only entries, which every unzipper reads.
 fn portable(raw: &[String]) -> Result<PathBuf, String> {
     let options = Options::parse(raw)?;
     let out = options.out_dir.join(format!("Takeflow_{}_x64-portable.zip", options.version));
@@ -191,7 +93,6 @@ impl Options {
         let root = workspace_root();
         let mut source: Option<PathBuf> = None;
         let mut out_dir: Option<PathBuf> = None;
-        let mut makensis: Option<PathBuf> = None;
 
         let mut i = 0;
         while i < raw.len() {
@@ -200,7 +101,6 @@ impl Options {
             match flag {
                 "--source" => source = Some(PathBuf::from(value)),
                 "--out-dir" => out_dir = Some(PathBuf::from(value)),
-                "--makensis" => makensis = Some(PathBuf::from(value)),
                 other => return Err(format!("unknown argument {other}\n{USAGE}")),
             }
             i += 2;
@@ -220,54 +120,8 @@ impl Options {
             }
         }
 
-        Ok(Self { source, out_dir, makensis, version: workspace_version(&root.join("Cargo.toml"))? })
+        Ok(Self { source, out_dir, version: workspace_version(&root.join("Cargo.toml"))? })
     }
-}
-
-fn write_script(source: &Path, icon: &Path, out: &Path, version: &str) -> Result<PathBuf, String> {
-    let script = SCRIPT
-        .replace("@VERSION@", version)
-        .replace("@SOURCE@", &windows_path(source))
-        .replace("@ICON@", &windows_path(icon))
-        .replace("@OUTFILE@", &windows_path(out));
-
-    let dir = env::temp_dir().join("takeflow-installer");
-    fs::create_dir_all(&dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
-    let path = dir.join("takeflow.nsi");
-    fs::write(&path, script).map_err(|err| format!("cannot write {}: {err}", path.display()))?;
-    Ok(path)
-}
-
-/// NSIS wants backslashes; `Path::display` uses them on Windows already, but the
-/// replace keeps a Linux or macOS dry run from writing a script with `/` in it.
-fn windows_path(path: &Path) -> String {
-    path.display().to_string().replace('/', "\\")
-}
-
-fn makensis_path(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
-    if let Some(path) = explicit {
-        return if path.is_file() { Ok(path) } else { Err(format!("{} is not a file", path.display())) };
-    }
-
-    if let Some(path) = env::var_os("MAKENSIS").map(PathBuf::from) {
-        if path.is_file() {
-            return Ok(path);
-        }
-    }
-
-    let candidates = [PathBuf::from(r"C:\Program Files (x86)\NSIS\makensis.exe"), PathBuf::from(r"C:\Program Files\NSIS\makensis.exe")];
-    for candidate in candidates {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-
-    let on_path = Command::new("makensis").arg("-VERSION").output().map(|output| output.status.success()).unwrap_or(false);
-    if on_path {
-        return Ok(PathBuf::from("makensis"));
-    }
-
-    Err("makensis not found: install NSIS, put it on PATH, or pass --makensis".to_string())
 }
 
 /// Reads `version` out of `[workspace.package]`, so a package cannot drift from

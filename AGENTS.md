@@ -24,8 +24,8 @@ apps/takeflow/          the app
   src/shaders.rs        the WGSL, kept as Rust string constants
 crates/takeflow-core/   scan, sessions, naming, plan, rename, settings, ffprobe
 crates/takeflow-mcp/    MCP server over stdio
-assets/icons/           app and installer icons
-xtask/                  packaging: writes the NSIS script (runs makensis) and the portable zip
+assets/icons/           app icons
+xtask/                  packaging: builds the portable zip with nothing but Cargo
 docs/                   architecture notes
 ```
 
@@ -35,7 +35,6 @@ docs/                   architecture notes
 cargo build --release -p takeflow              # the whole app build
 cargo test --workspace --all-targets           # tests
 cargo fmt && cargo clippy --workspace --all-targets
-cargo run -p xtask -- installer                 # Windows installer, after a release build
 cargo run -p xtask -- portable                  # portable zip, needs no extra tooling
 ```
 
@@ -61,8 +60,8 @@ change is seen by rebuilding and running `cargo run -p takeflow`.
 6. **One window, one binary.** `apps/takeflow` is the only UI and builds as
    `takeflow.exe`; new behaviour lands there and in `crates/takeflow-core`, never
    in a second shell.
-7. **Do not commit build output.** `target/`, `dist/`, `release/` and installers
-   are ignored; keep it that way.
+7. **Do not commit build output.** `target/`, `dist/`, `release/` and packaging
+   artifacts are ignored; keep it that way.
 
 ## Before you finish
 

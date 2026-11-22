@@ -4,7 +4,6 @@ rust/target/
 *.pdb
 
 # Packaging output
-packaging/windows/*.exe
 packaging/windows/*.zip
 packaging/windows/*.sha256
 
