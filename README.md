@@ -7,12 +7,13 @@
 <p align="center">
   <b>Recording organization; a native, offline organizer for OBS recordings.</b><br>
   Point it at a capture folder and it reads the clips, groups them into sessions, proposes a clean<br>
-  naming scheme and renames them safely. Rust core, a Rust window with no webview, MCP server for agents.
+  naming scheme and renames them safely. 100% Rust: the core, the window and the MCP server, with no
+  webview and no frontend build.
 </p>
 
 <p align="center">
-  <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-2f7bf5?style=flat-square">
-  <img alt="Rust, native window, no webview" src="https://img.shields.io/badge/core-Rust-b7410e?style=flat-square&logo=rust">
+  <img alt="Windows 10 / 11, x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-2f7bf5?style=flat-square">
+  <img alt="100% Rust: no webview, no JavaScript" src="https://img.shields.io/badge/Rust-100%25-b7410e?style=flat-square&logo=rust">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-3a3a3a?style=flat-square">
   <img alt="Status: 0.2.0" src="https://img.shields.io/badge/status-0.2.0-2ea043?style=flat-square">
 </p>
