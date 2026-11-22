@@ -73,6 +73,19 @@ pub fn format_session_range(start_ms: i64, end_ms: i64) -> String {
     }
 }
 
+/// The line under a file name: its size, whether metadata was readable, and the
+/// game or app the take was attributed to.
+pub fn recording_note(recording: &Recording) -> String {
+    let mut parts = vec![format_bytes(recording.size_bytes)];
+    if recording.probe_error.is_some() {
+        parts.push("metadata unavailable".to_string());
+    }
+    if let Some(app) = recording.app.as_deref() {
+        parts.push(app.to_string());
+    }
+    parts.join(" · ")
+}
+
 pub fn media_summary(recording: &Recording) -> String {
     let Some(media) = recording.media.as_ref() else {
         return if recording.probe_error.is_some() { "no metadata" } else { "probing…" }.to_string();

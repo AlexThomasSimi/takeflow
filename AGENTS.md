@@ -22,7 +22,7 @@ apps/takeflow/          the app
   src/glass.rs          aurora + blur + composite pass on wgpu
   src/backdrop.rs       the platform blur behind the window
   src/shaders.rs        the WGSL, kept as Rust string constants
-crates/takeflow-core/   scan, sessions, naming, plan, rename, settings, ffprobe
+crates/takeflow-core/   scan, sessions, apps, naming, plan, rename, settings, ffprobe
 crates/takeflow-mcp/    MCP server over stdio
 assets/icons/           app icons
 xtask/                  packaging: builds the portable zip with nothing but Cargo

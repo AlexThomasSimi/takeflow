@@ -99,7 +99,15 @@ fn describe_recording(recording: &Recording, index: usize) -> String {
             )
         })
         .unwrap_or_else(|| "metadata unavailable".to_string());
-    format!("{}. {} | created {} | {} | {:.1} MB", index, recording.file_name, created, video, recording.size_bytes as f64 / 1_048_576.0)
+    format!(
+        "{}. {} | created {} | {} | {:.1} MB | app: {}",
+        index,
+        recording.file_name,
+        created,
+        video,
+        recording.size_bytes as f64 / 1_048_576.0,
+        recording.app.as_deref().unwrap_or("unidentified")
+    )
 }
 
 fn selected_recordings(cache: &Cache, files: &Option<Vec<String>>) -> Result<Vec<Recording>, String> {
@@ -208,6 +216,14 @@ fn tool_scan(args: &Value) -> Value {
         format!("folder: {}", result.folder),
         format!("videos: {} ({} non-video entries skipped)", result.recordings.len(), result.skipped_files),
         format!("sessions: {} (gap {} min)", sessions.len(), gap),
+        format!(
+            "apps: {}",
+            takeflow_core::group_by_app(&result.recordings)
+                .iter()
+                .map(|group| format!("{} ({})", group.name, group.recordings.len()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         format!("ffprobe: {}", result.probe.path.clone().filter(|_| result.probe.available).unwrap_or_else(|| "missing".to_string())),
     ];
 
@@ -351,7 +367,7 @@ fn tool_definitions() -> Vec<Value> {
                 "properties": {
                     "folder": { "type": "string", "description": "Absolute path to the OBS recording folder." },
                     "gapMinutes": { "type": "number", "description": "Session gap in minutes: 5, 10, 15, 30, 45, 60 or 120." },
-                    "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session}" },
+                    "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session} {app}" },
                     "numbering": { "type": "string", "enum": ["global", "session"] }
                 },
                 "additionalProperties": false
@@ -360,7 +376,7 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "takeflow_scan",
             "title": "Scan recordings",
-            "description": "List video files (.mp4 .mkv .mov .avi .webm .m4v) in the recording folder, grouped into sessions by date created and the configured time gap. Read-only.",
+            "description": "List video files (.mp4 .mkv .mov .avi .webm .m4v) in the recording folder, grouped into sessions by date created and the configured time gap, plus the detected game or app of every take. Read-only.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

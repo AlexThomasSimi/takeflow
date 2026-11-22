@@ -25,6 +25,10 @@ pub struct MediaInfo {
     pub height: Option<u32>,
     pub codec: Option<String>,
     pub duration_sec: Option<f64>,
+    /// The container's title tag, which some recorders fill with the window that
+    /// was captured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -40,6 +44,9 @@ pub struct Recording {
     pub media: Option<MediaInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_error: Option<String>,
+    /// The game or app this take was recorded from, when it can be worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

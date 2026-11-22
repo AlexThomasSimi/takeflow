@@ -126,7 +126,7 @@ pub struct TemplateContext<'a> {
 
 pub fn render_template(template: &str, context: &TemplateContext<'_>) -> String {
     let media = context.recording.media.as_ref();
-    let replacements: [(&str, String); 9] = [
+    let replacements: [(&str, String); 10] = [
         ("{n}", context.n.to_string()),
         ("{nn}", format!("{:02}", context.n)),
         ("{fps}", format_fps(media.and_then(|info| info.fps))),
@@ -136,6 +136,7 @@ pub fn render_template(template: &str, context: &TemplateContext<'_>) -> String 
         ("{date}", format_date_token(context.recording.created_at_ms)),
         ("{time}", format_time_token(context.recording.created_at_ms)),
         ("{session}", context.session_number.to_string()),
+        ("{app}", context.recording.app.clone().unwrap_or_else(|| "unknown".to_string())),
     ];
 
     let mut rendered = template.to_string();

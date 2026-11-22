@@ -149,7 +149,17 @@ fn parse_output(raw: &str) -> Result<MediaInfo, String> {
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite());
 
+    let title = parsed
+        .get("format")
+        .and_then(|format| format.get("tags"))
+        .and_then(|tags| tags.get("title"))
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string());
+
     Ok(MediaInfo {
+        title,
         fps: parse_rate(rate("avg_frame_rate")).or_else(|| parse_rate(rate("r_frame_rate"))),
         width: stream.get("width").and_then(|value| value.as_u64()).map(|value| value as u32),
         height: stream.get("height").and_then(|value| value.as_u64()).map(|value| value as u32),
@@ -169,7 +179,7 @@ pub fn probe_media(ffprobe: &Path, file: &Path) -> Result<MediaInfo, String> {
         .arg("-show_entries")
         .arg("stream=avg_frame_rate,r_frame_rate,width,height,codec_name")
         .arg("-show_entries")
-        .arg("format=duration")
+        .arg("format=duration:format_tags=title")
         .arg("-of")
         .arg("json")
         .arg(file.as_os_str())

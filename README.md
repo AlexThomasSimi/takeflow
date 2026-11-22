@@ -41,7 +41,7 @@ through temporary names so nothing is overwritten. Only names change — video c
 edited, moved or deleted.
 
 Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{duration}`,
-`{resolution}`, `{fps}`, `{codec}`, numbered across the folder or restarting per session.
+`{resolution}`, `{fps}`, `{codec}`, `{app}`, numbered across the folder or restarting per session.
 
 ## Under the hood
 
@@ -54,6 +54,11 @@ Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{du
   `ffprobe` or a truncated recording degrades to blanks instead of failing the scan. Takeflow looks
   for it beside `takeflow.exe` first, then on `PATH`, so a portable folder only needs the binary
   dropped in next to the app.
+- **Groups by game or app too.** When a clip carries the title it was recorded from — ShadowPlay,
+  Medal and Outplayed put it in the file name, others in the container's title tag — Takeflow reads it
+  and can group the whole folder by game instead of by session, with every take of that game together
+  no matter which day it was recorded. Files that carry neither, like OBS's numbered names, are
+  reported as unidentified rather than guessed at, and the sidebar says how many takes were named.
 - **Agents can drive it.** [`crates/takeflow-mcp`](crates/takeflow-mcp) exposes the same core over
   MCP/stdio, so a client can scan, preview and rename under the same safety rules.
 

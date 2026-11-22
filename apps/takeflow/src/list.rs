@@ -6,10 +6,10 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui};
-use takeflow_core::{PlanConflict, PlanEntry, Recording, RenamePlan, Session};
+use takeflow_core::{PlanConflict, PlanEntry, Recording, RenamePlan};
 
 use crate::format;
-use crate::state::{Library, RenameScope};
+use crate::state::{Library, LibraryView, RenameScope};
 use crate::theme;
 
 pub fn show(ui: &mut Ui, library: &mut Library) {
@@ -66,9 +66,10 @@ fn head(ui: &mut Ui, library: &Library) {
 
     painter.text(pos2(rect.left(), top), Align2::LEFT_TOP, "Library", FontId::proportional(25.0), theme::INK);
 
-    let subtitle = match library.folder.as_deref() {
-        Some(folder) => format!("{} · sorted by date created", format::folder_label(folder)),
-        None => "Choose a folder to see your takes grouped into sessions".to_string(),
+    let subtitle = match (library.folder.as_deref(), library.view) {
+        (Some(folder), LibraryView::Apps) => format!("{} · grouped by game or app", format::folder_label(folder)),
+        (Some(folder), LibraryView::Sessions) => format!("{} · sorted by date created", format::folder_label(folder)),
+        (None, _) => "Choose a folder to see your takes grouped into sessions".to_string(),
     };
     let subtitle = theme::single_line(painter, &subtitle, FontId::proportional(11.5), theme::MUTED, width * 0.6);
     painter.galley(pos2(rect.left(), top + 31.0), subtitle, theme::MUTED);
@@ -169,10 +170,36 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
     let plan: HashMap<&str, &PlanEntry> = library.plan.as_ref().map(entries_by_path).unwrap_or_default();
     let mut actions: Vec<(String, bool)> = Vec::new();
 
-    for index in 0..library.sessions.len() {
-        let session = &library.sessions[index];
-        let all_selected = !session.recordings.is_empty() && session.recordings.iter().all(|recording| library.selected.contains(&recording.path));
-        session_card(ui, session, all_selected, &library.selected, &plan, &mut actions);
+    match library.view {
+        LibraryView::Sessions => {
+            for index in 0..library.sessions.len() {
+                let session = &library.sessions[index];
+                let all_selected = !session.recordings.is_empty() && session.recordings.iter().all(|recording| library.selected.contains(&recording.path));
+                let card = Card {
+                    title: format!("Session {}", session.index + 1),
+                    range: Some(format::format_session_range(session.start_ms, session.end_ms)),
+                    meta: take_summary(&session.recordings),
+                    recordings: &session.recordings,
+                    key: format!("session-{}", session.index),
+                    all_selected,
+                };
+                group_card(ui, &card, &library.selected, &plan, &mut actions);
+            }
+        }
+        LibraryView::Apps => {
+            for group in &library.apps {
+                let all_selected = !group.recordings.is_empty() && group.recordings.iter().all(|recording| library.selected.contains(&recording.path));
+                let card = Card {
+                    title: group.name.clone(),
+                    range: None,
+                    meta: take_summary(&group.recordings),
+                    recordings: &group.recordings,
+                    key: format!("app-{}", group.key),
+                    all_selected,
+                };
+                group_card(ui, &card, &library.selected, &plan, &mut actions);
+            }
+        }
     }
 
     for (path, selected) in actions {
@@ -188,22 +215,31 @@ fn entries_by_path(plan: &RenamePlan) -> HashMap<&str, &PlanEntry> {
     plan.entries.iter().map(|entry| (entry.path.as_str(), entry)).collect()
 }
 
-fn session_card(
-    ui: &mut Ui,
-    session: &Session,
-    all_selected: bool,
-    selected: &HashSet<String>,
-    plan: &HashMap<&str, &PlanEntry>,
-    actions: &mut Vec<(String, bool)>,
-) {
-    let duration: f64 = session.recordings.iter().filter_map(|recording| recording.media.as_ref().and_then(|media| media.duration_sec)).sum();
-    let meta = format!(
+fn take_summary(recordings: &[Recording]) -> String {
+    let duration: f64 = recordings.iter().filter_map(|recording| recording.media.as_ref().and_then(|media| media.duration_sec)).sum();
+    format!(
         "{} take{}{}",
-        session.recordings.len(),
-        if session.recordings.len() == 1 { "" } else { "s" },
+        recordings.len(),
+        if recordings.len() == 1 { "" } else { "s" },
         if duration > 0.0 { format!(" · {}", format::format_clock(Some(duration))) } else { String::new() }
-    );
+    )
+}
 
+/// One card for a group of takes: a recording session, or every take from one
+/// game or app.
+struct Card<'a> {
+    title: String,
+    /// The session's time range; app groups have none.
+    range: Option<String>,
+    meta: String,
+    recordings: &'a [Recording],
+    /// Makes the card's checkbox id unique without relying on list position.
+    key: String,
+    all_selected: bool,
+}
+
+fn group_card(ui: &mut Ui, card: &Card<'_>, selected: &HashSet<String>, plan: &HashMap<&str, &PlanEntry>, actions: &mut Vec<(String, bool)>) {
+    let (title, range, meta, recordings, key, all_selected) = (&card.title, card.range.clone(), &card.meta, card.recordings, &card.key, card.all_selected);
     let outer = theme::glass(18, egui::Margin { left: 0, right: 0, top: 10, bottom: 12 }).show(ui, |ui| {
         let width = ui.available_width();
         ui.set_width(width);
@@ -214,26 +250,29 @@ fn session_card(
         // Session head: checkbox, title, range, take count.
         let (header, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
         let box_rect = Rect::from_min_size(pos2(header.left() + 12.0, header.center().y - 7.5), vec2(15.0, 15.0));
-        let id = ui.scope_id().with(("session", session.index));
-        if theme::checkbox_at(ui, box_rect, all_selected, false, id) {
-            for recording in &session.recordings {
+        if theme::checkbox_at(ui, box_rect, all_selected, false, key.clone()) {
+            for recording in recordings {
                 actions.push((recording.path.clone(), !all_selected));
             }
         }
 
         let painter = ui.painter();
         let title_x = box_rect.right() + 10.0;
-        let title_galley = painter.layout_no_wrap(format!("Session {}", session.index + 1), FontId::proportional(12.5), theme::INK);
+        let meta_galley = painter.layout_no_wrap(meta.clone(), FontId::proportional(10.5), theme::FAINT);
+        let meta_x = header.right() - 12.0 - meta_galley.size().x;
+
+        let title_width = if range.is_some() { ((meta_x - 20.0 - title_x) * 0.65).max(60.0) } else { (meta_x - 10.0 - title_x).max(60.0) };
+        let title_galley = theme::single_line(painter, title, FontId::proportional(12.5), theme::INK, title_width);
         painter.galley(pos2(title_x, header.center().y - title_galley.size().y / 2.0), title_galley.clone(), theme::INK);
 
-        let meta_galley = painter.layout_no_wrap(meta, FontId::proportional(10.5), theme::FAINT);
-        painter.galley(pos2(header.right() - 12.0 - meta_galley.size().x, header.center().y - meta_galley.size().y / 2.0), meta_galley.clone(), theme::FAINT);
+        painter.galley(pos2(meta_x, header.center().y - meta_galley.size().y / 2.0), meta_galley.clone(), theme::FAINT);
 
-        let range_x = title_x + title_galley.size().x + 10.0;
-        let range_width = (header.right() - 12.0 - meta_galley.size().x - 10.0 - range_x).max(10.0);
-        let range =
-            theme::single_line(painter, &format::format_session_range(session.start_ms, session.end_ms), FontId::proportional(11.0), theme::MUTED, range_width);
-        painter.galley(pos2(range_x, header.center().y - range.size().y / 2.0), range, theme::MUTED);
+        if let Some(range) = range {
+            let range_x = title_x + title_galley.size().x + 10.0;
+            let range_width = (meta_x - 10.0 - range_x).max(10.0);
+            let range = theme::single_line(painter, &range, FontId::proportional(11.0), theme::MUTED, range_width);
+            painter.galley(pos2(range_x, header.center().y - range.size().y / 2.0), range, theme::MUTED);
+        }
 
         // Column head.
         let (head, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
@@ -242,7 +281,7 @@ fn session_card(
             theme::tracked(painter, pos2(head.left() + columns.x[index], head.top() + 2.0), label, FontId::proportional(9.0), theme::FAINT, 0.55);
         }
 
-        for recording in &session.recordings {
+        for recording in recordings {
             let is_selected = selected.contains(&recording.path);
             let (row, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
             if response.clicked() {
@@ -274,12 +313,7 @@ fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &
     let name = theme::single_line(painter, &recording.file_name, FontId::proportional(12.5), theme::INK, columns.w[1]);
     painter.galley(pos2(left + columns.x[1], stack_top - 2.0), name.clone(), theme::INK);
 
-    let meta = if recording.probe_error.is_some() {
-        format!("{} · metadata unavailable", format::format_bytes(recording.size_bytes))
-    } else {
-        format::format_bytes(recording.size_bytes)
-    };
-    let sub = theme::single_line(painter, &meta, FontId::proportional(10.0), theme::FAINT, columns.w[1]);
+    let sub = theme::single_line(painter, &format::recording_note(recording), FontId::proportional(10.0), theme::FAINT, columns.w[1]);
     painter.galley(pos2(left + columns.x[1], stack_top + name.size().y + 1.0), sub, theme::FAINT);
 
     let date = theme::single_line(painter, &format::format_created(recording.created_at_ms), FontId::proportional(11.0), theme::MUTED, columns.w[2]);

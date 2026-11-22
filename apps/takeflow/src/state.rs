@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    effective_template, group_into_sessions, load_settings, load_undo_from, preset_for, preview_plan, probe_status, read_library, rename_with_plan,
-    save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenamePlan,
-    RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
+    effective_template, group_by_app, group_into_sessions, load_settings, load_undo_from, preset_for, preview_plan, probe_status, read_library,
+    rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, AppGroup, NumberingScope, PlanConflict, PlanOptions, ProbeStatus,
+    Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
 };
 
 enum ScanMessage {
@@ -36,6 +36,14 @@ impl Toast {
 }
 
 /// Which takes a rename covers: the checkbox selection, or everything in the folder.
+/// How the library list is grouped: by recording session, or by the game or app
+/// each take came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LibraryView {
+    Sessions,
+    Apps,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RenameScope {
     Selected,
@@ -73,6 +81,9 @@ pub struct Library {
     pub recordings: Vec<Recording>,
     pub skipped: usize,
     pub sessions: Vec<Session>,
+    /// The same takes, grouped by detected game or app.
+    pub apps: Vec<AppGroup>,
+    pub view: LibraryView,
     pub plan: Option<RenamePlan>,
     pub plan_error: Option<String>,
     pub selected: HashSet<String>,
@@ -124,6 +135,8 @@ impl Library {
             recordings: Vec::new(),
             skipped: 0,
             sessions: Vec::new(),
+            apps: Vec::new(),
+            view: LibraryView::Sessions,
             plan: None,
             plan_error: None,
             selected: HashSet::new(),
@@ -227,6 +240,7 @@ impl Library {
 
         if self.sessions_dirty {
             self.sessions = group_into_sessions(&self.recordings, self.gap);
+            self.apps = group_by_app(&self.recordings);
             self.sessions_dirty = false;
         }
 
@@ -394,6 +408,10 @@ impl Library {
         self.persist(SettingsPatch { gap_minutes: Some(gap), ..Default::default() });
         self.sessions = group_into_sessions(&self.recordings, gap);
         self.recompute_plan();
+    }
+
+    pub fn set_view(&mut self, view: LibraryView) {
+        self.view = view;
     }
 
     pub fn set_numbering(&mut self, numbering: NumberingScope) {

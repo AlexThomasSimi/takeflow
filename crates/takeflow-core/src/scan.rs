@@ -70,6 +70,7 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
             modified_at_ms: modified,
             media: None,
             probe_error: None,
+            app: None,
         });
     }
 
@@ -92,6 +93,10 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
             }
         }
     }
+
+    // The file name is all there is before probing; a container title, when the
+    // recorder wrote one, can still correct it later.
+    crate::apps::assign_apps(&mut recordings);
 
     Ok(ScanOutput { recordings, skipped_files, probe })
 }
@@ -153,6 +158,8 @@ pub fn read_library(folder: &Path, ffprobe_path: Option<&str>, probe: bool, on_p
             }
         }
     }
+
+    crate::apps::assign_apps(&mut output.recordings);
 
     Ok(ScanResult { folder: folder.to_string_lossy().to_string(), recordings: output.recordings, skipped_files: output.skipped_files, probe: output.probe })
 }

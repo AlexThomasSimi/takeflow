@@ -9,10 +9,10 @@ use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layou
 use takeflow_core::{NumberingScope, GAP_CHOICES};
 
 use crate::format;
-use crate::state::Library;
+use crate::state::{Library, LibraryView};
 use crate::theme;
 
-const TOKENS: [&str; 9] = ["{n}", "{nn}", "{fps}", "{duration}", "{resolution}", "{codec}", "{date}", "{time}", "{session}"];
+const TOKENS: [&str; 10] = ["{n}", "{nn}", "{fps}", "{duration}", "{resolution}", "{codec}", "{date}", "{time}", "{session}", "{app}"];
 
 pub fn show(ui: &mut Ui, library: &mut Library, backdrop: &str) {
     egui::ScrollArea::vertical().id_salt("takeflow-sidebar").auto_shrink([false; 2]).show(ui, |ui| {
@@ -21,6 +21,7 @@ pub fn show(ui: &mut Ui, library: &mut Library, backdrop: &str) {
 
         folder_card(ui, library);
         gap_card(ui, library);
+        view_card(ui, library);
         template_card(ui, library);
         probe_card(ui, library);
         mcp_card(ui, library);
@@ -93,6 +94,39 @@ fn gap_card(ui: &mut Ui, library: &mut Library) {
             theme::MUTED,
             16.0,
         );
+    });
+
+    theme::inset_highlight(ui.painter(), outer.response.rect);
+}
+
+fn view_card(ui: &mut Ui, library: &mut Library) {
+    let outer = theme::card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        theme::panel_label(ui, "GROUP BY");
+        ui.add_space(8.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            if theme::chip(ui, "Sessions", library.view == LibraryView::Sessions) {
+                library.set_view(LibraryView::Sessions);
+            }
+            if theme::chip(ui, "Game or app", library.view == LibraryView::Apps) {
+                library.set_view(LibraryView::Apps);
+            }
+        });
+
+        ui.add_space(9.0);
+        let named: usize = library.apps.iter().filter(|group| !group.is_unknown()).map(|group| group.recordings.len()).sum();
+        let text = if named > 0 {
+            format!(
+                "{named} of {} takes name their game or app. Takeflow reads the clip's title tag, then the file name; OBS's numbered names carry neither.",
+                library.recordings.len()
+            )
+        } else {
+            "Takeflow reads the game from the clip's title tag, then the file name. ShadowPlay, Medal and Outplayed names carry it; OBS's numbered names do not.".to_string()
+        };
+        theme::paragraph(ui, &text, FontId::proportional(11.0), theme::MUTED, 16.0);
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);

@@ -14,6 +14,7 @@ fn recording(name: &str, offset_minutes: f64) -> Recording {
         modified_at_ms: created,
         media: None,
         probe_error: None,
+        app: None,
     }
 }
 

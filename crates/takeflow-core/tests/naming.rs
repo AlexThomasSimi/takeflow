@@ -7,7 +7,7 @@ const BASE: i64 = 1_763_137_200_000; // 2025-11-14 16:00 UTC-ish
 const MINUTE: i64 = 60_000;
 
 fn media() -> MediaInfo {
-    MediaInfo { fps: Some(60.0), width: Some(1920), height: Some(1080), codec: Some("h264".to_string()), duration_sec: Some(65.0) }
+    MediaInfo { fps: Some(60.0), width: Some(1920), height: Some(1080), codec: Some("h264".to_string()), duration_sec: Some(65.0), title: None }
 }
 
 fn recording(name: &str, offset_minutes: i64, info: Option<MediaInfo>) -> Recording {
@@ -25,6 +25,7 @@ fn recording(name: &str, offset_minutes: i64, info: Option<MediaInfo>) -> Record
         modified_at_ms: created,
         media: info,
         probe_error: None,
+        app: None,
     }
 }
 
@@ -34,6 +35,14 @@ fn plain(name: &str, offset: i64) -> Recording {
 
 fn plan(recordings: &[Recording], template: &str, numbering: NumberingScope) -> takeflow_core::RenamePlan {
     build_plan(recordings, &PreviewOptions { template, numbering, gap_minutes: 15, only_paths: None, existing_names: &[] })
+}
+
+#[test]
+fn the_app_token_names_the_detected_game() {
+    let mut take = plain("Valorant 2026-11-22 12-19-34.mp4", 0);
+    take.app = takeflow_core::detect_app(&take.file_name, None);
+    let planned = plan(&[take], "{app} {n}", NumberingScope::Global);
+    assert_eq!(planned.entries[0].to, "Valorant 1.mp4");
 }
 
 #[test]
