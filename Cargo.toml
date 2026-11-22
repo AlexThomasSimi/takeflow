@@ -4,6 +4,7 @@ members = [
     "crates/takeflow-core",
     "crates/takeflow-mcp",
     "apps/takeflow",
+    "xtask",
 ]
 
 [workspace.package]

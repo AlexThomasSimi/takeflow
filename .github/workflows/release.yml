@@ -36,9 +36,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd packaging/windows
-          makensis -V2 -DSOURCE_DIR="$GITHUB_WORKSPACE/target/release" takeflow.nsi
-          ls -l Takeflow_*.exe
+          cargo run -p xtask -- installer \
+            --source "$GITHUB_WORKSPACE/target/release" \
+            --out-dir "$GITHUB_WORKSPACE/packaging/windows"
+          ls -l packaging/windows/Takeflow_*.exe
 
       - name: Checksum
         shell: bash

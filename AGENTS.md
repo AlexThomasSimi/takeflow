@@ -21,11 +21,11 @@ apps/takeflow/          the app
   src/theme.rs          widgets, colours, fonts, glass surfaces
   src/glass.rs          aurora + blur + composite pass on wgpu
   src/backdrop.rs       the platform blur behind the window
-  shaders/              aurora.wgsl, blur.wgsl, composite.wgsl
+  src/shaders.rs        the WGSL, kept as Rust string constants
 crates/takeflow-core/   scan, sessions, naming, plan, rename, settings, ffprobe
 crates/takeflow-mcp/    MCP server over stdio
 assets/icons/           app and installer icons
-packaging/windows/      takeflow.nsi (plain NSIS)
+xtask/                  installer builder: writes the NSIS script, runs makensis
 docs/                   architecture notes
 ```
 
@@ -35,6 +35,7 @@ docs/                   architecture notes
 cargo build --release -p takeflow              # the whole app build
 cargo test --workspace --all-targets           # tests
 cargo fmt && cargo clippy --workspace --all-targets
+cargo run -p xtask -- installer                 # Windows installer, after a release build
 ```
 
 Build output goes to `target/` unless `CARGO_TARGET_DIR` says otherwise. The

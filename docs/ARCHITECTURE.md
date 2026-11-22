@@ -8,7 +8,7 @@ proposes a plan, and only an approved plan is applied — atomically.
 | Layer | Location | Owns |
 | --- | --- | --- |
 | Window | `apps/takeflow/src` | Rendering, input, window chrome. No decisions. |
-| Glass | `apps/takeflow/src/glass.rs`, `shaders/` | The aurora, its blur and the composite, on wgpu |
+| Glass | `apps/takeflow/src/glass.rs`, `src/shaders.rs` | The aurora, its blur and the composite, on wgpu |
 | Core | `crates/takeflow-core` | Everything that can be wrong: scan, sessions, naming, plan, rename |
 | Agent surface | `crates/takeflow-mcp` | The same core over MCP/stdio |
 

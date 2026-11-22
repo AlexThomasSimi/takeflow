@@ -92,17 +92,13 @@ impl Glass {
         let device = state.device.clone();
         let queue = state.queue.clone();
 
-        let aurora_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("aurora"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/aurora.wgsl").into()),
-        });
-        let blur_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("blur"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/blur.wgsl").into()),
-        });
+        let aurora_shader = device
+            .create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("aurora"), source: wgpu::ShaderSource::Wgsl(super::shaders::AURORA.into()) });
+        let blur_shader =
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("blur"), source: wgpu::ShaderSource::Wgsl(super::shaders::BLUR.into()) });
         let composite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("composite"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shaders/composite.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(super::shaders::COMPOSITE.into()),
         });
 
         let blob_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

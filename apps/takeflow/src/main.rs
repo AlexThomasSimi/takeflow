@@ -16,6 +16,7 @@ mod format;
 mod glass;
 mod list;
 mod modal;
+mod shaders;
 mod sidebar;
 mod state;
 mod theme;

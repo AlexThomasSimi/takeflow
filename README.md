@@ -75,7 +75,7 @@ apps/takeflow           the app: egui window, shaders, shader-backed glass
 crates/takeflow-core    all product logic and the rename guarantees
 crates/takeflow-mcp     MCP server over stdio
 assets/icons            app and installer icons
-packaging/windows       NSIS installer script
+xtask/                  installer builder (writes NSIS, runs makensis)
 docs/                   architecture notes and screenshots
 ```
 
