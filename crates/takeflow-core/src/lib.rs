@@ -8,7 +8,7 @@ pub mod sessions;
 pub mod settings;
 pub mod undo;
 
-pub use ffprobe::{find_ffprobe, probe_media, probe_status};
+pub use ffprobe::{find_ffprobe, probe_media, probe_status, resolve_ffprobe};
 pub use model::*;
 pub use naming::{build_plan, render_template, sanitize_base_name, PreviewOptions, TemplateContext};
 pub use plan::{preview_plan, rename_with_plan, PlanOptions};

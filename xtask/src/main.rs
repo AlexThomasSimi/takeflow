@@ -28,7 +28,8 @@ point your client at this file, for example:
 
   { \"mcpServers\": { \"takeflow\": { \"command\": \"<this folder>\\\\takeflow-mcp.exe\" } } }
 
-Video metadata needs ffprobe on PATH. Without it, recordings still list; the
+Video metadata needs ffprobe: put ffprobe.exe in this folder, next to
+takeflow.exe, or install it on PATH. Without it, recordings still list; the
 resolution, frame rate and length columns stay blank.
 
 This build is unsigned, so SmartScreen may ask once before the first launch.

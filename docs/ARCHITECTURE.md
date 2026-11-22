@@ -26,7 +26,8 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
 
 1. **Scan** (`scan.rs`) walks the folder (not recursively by default), keeps
    known video extensions, and asks `ffprobe` for durations — one process per
-   file, with a timeout, and a missing `ffprobe` degrades rather than fails.
+   file, with a timeout. `ffprobe` is looked for beside the executable first,
+   then on `PATH`, and a missing one degrades rather than fails.
 2. **Sessions** (`sessions.rs`) sorts clips by modification time and starts a new
    session when the gap exceeds the configured threshold. Filenames are never
    the grouping signal, so a manual rename does not split a run.

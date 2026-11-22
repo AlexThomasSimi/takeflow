@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,8 +20,22 @@ fn ffprobe_file_name() -> &'static str {
     }
 }
 
-/// Looks for a working ffprobe: explicit setting, then PATH, then common installs.
+/// Looks for a working ffprobe in this order: the explicit setting, a copy beside
+/// the running executable, then PATH, then common installs.
+///
+/// The beside-the-exe step is what makes a portable build work: people unzip
+/// Takeflow into an empty folder, drop ffprobe next to `takeflow.exe`, and expect
+/// the metadata columns to fill in without touching PATH.
 pub fn find_ffprobe(custom: Option<&str>) -> Option<PathBuf> {
+    let app_dir = env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let path_var = env::var_os("PATH");
+    resolve_ffprobe(custom, app_dir.as_deref(), path_var.as_deref()).or_else(platform_fallbacks)
+}
+
+/// The part of the lookup that depends only on its arguments, so the order can be
+/// tested without mutating the process environment.
+pub fn resolve_ffprobe(custom: Option<&str>, app_dir: Option<&Path>, path_var: Option<&OsStr>) -> Option<PathBuf> {
+    let name = ffprobe_file_name();
     if let Some(custom) = custom {
         let candidate = PathBuf::from(custom);
         if candidate.is_file() {
@@ -28,15 +43,27 @@ pub fn find_ffprobe(custom: Option<&str>) -> Option<PathBuf> {
         }
     }
 
-    if let Some(path_var) = env::var_os("PATH") {
-        for dir in env::split_paths(&path_var) {
-            let candidate = dir.join(ffprobe_file_name());
+    if let Some(dir) = app_dir {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    if let Some(path_var) = path_var {
+        for dir in env::split_paths(path_var) {
+            let candidate = dir.join(name);
             if candidate.is_file() {
                 return Some(candidate);
             }
         }
     }
 
+    None
+}
+
+/// Install layouts that are not on PATH on Windows.
+fn platform_fallbacks() -> Option<PathBuf> {
     if !cfg!(windows) {
         return None;
     }
@@ -84,9 +111,11 @@ pub fn find_ffprobe(custom: Option<&str>) -> Option<PathBuf> {
 pub fn probe_status(custom: Option<&str>) -> ProbeStatus {
     match find_ffprobe(custom) {
         Some(path) => ProbeStatus { available: true, path: Some(path.to_string_lossy().to_string()), error: None },
-        None => {
-            ProbeStatus { available: false, path: None, error: Some("ffprobe was not found. Install FFmpeg or set the ffprobe path in Settings.".to_string()) }
-        }
+        None => ProbeStatus {
+            available: false,
+            path: None,
+            error: Some("ffprobe was not found. Put ffprobe beside takeflow.exe, install FFmpeg, or use Locate ffprobe.".to_string()),
+        },
     }
 }
 

@@ -51,7 +51,9 @@ Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{du
 - **No webview, no frontend build.** The window is egui on wgpu, drawn straight to the GPU — no HTML,
   CSS, JavaScript or WebView2. `cargo build` is the whole app build: no npm, no bundler.
 - **Metadata, not guesswork.** `ffprobe` supplies resolution, frame rate and length; a missing
-  `ffprobe` or a truncated recording degrades to blanks instead of failing the scan.
+  `ffprobe` or a truncated recording degrades to blanks instead of failing the scan. Takeflow looks
+  for it beside `takeflow.exe` first, then on `PATH`, so a portable folder only needs the binary
+  dropped in next to the app.
 - **Agents can drive it.** [`crates/takeflow-mcp`](crates/takeflow-mcp) exposes the same core over
   MCP/stdio, so a client can scan, preview and rename under the same safety rules.
 

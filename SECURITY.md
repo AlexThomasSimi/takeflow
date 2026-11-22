@@ -14,7 +14,8 @@ a vulnerability, and keep you posted until a fix ships.
 ## What Takeflow does with your machine
 
 * It reads the folder you point it at and the duration of the media files in it,
-  by running `ffprobe` — the copy you selected, or one found on `PATH`.
+  by running `ffprobe` — the copy you selected, one beside `takeflow.exe`, or one
+  found on `PATH`.
 * It renames files inside that folder. It does not move them elsewhere, and it
   does not touch files that are not part of an approved plan.
 * Settings live in a JSON file in a config directory (`TAKEFLOW_CONFIG_DIR`
