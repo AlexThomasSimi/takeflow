@@ -9,3 +9,9 @@
 *.ico binary
 *.exe binary
 *.dll binary
+
+# Single-language repository: only Rust counts toward the language bar. The
+# shaders and the installer script live in .rs files now, and this keeps a future
+# tooling file from quietly reintroducing a second language.
+* linguist-detectable=false
+*.rs linguist-detectable=true

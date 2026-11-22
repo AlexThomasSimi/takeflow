@@ -3,15 +3,8 @@ target/
 rust/target/
 *.pdb
 
-# Node tooling (test runner only - no app build uses Node)
-node_modules/
-
-# Bundled app output and installers
-dist/
-out/
-release/
+# Installer output
 packaging/windows/*.exe
-.setup/
 
 # Local app state and scratch folders
 .freebuff/
