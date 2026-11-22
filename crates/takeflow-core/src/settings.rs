@@ -7,6 +7,23 @@ use serde::Deserialize;
 use crate::model::{is_gap_minutes, NamePreset, NumberingScope, Settings, DEFAULT_TEMPLATE};
 
 pub fn config_dir() -> PathBuf {
+    normalize_separators(raw_config_dir())
+}
+
+/// Windows takes `/` and `\` in the same path, so a `TAKEFLOW_CONFIG_DIR` or
+/// `APPDATA` written with forward slashes used to produce paths like
+/// `F:/clips\config.json` — readable, but not something to paste into a report.
+/// One separator per platform keeps every place that shows the config path —
+/// the settings file, the About card's diagnostics, the MCP env — consistent.
+fn normalize_separators(dir: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        PathBuf::from(dir.to_string_lossy().replace('/', "\\"))
+    } else {
+        dir
+    }
+}
+
+fn raw_config_dir() -> PathBuf {
     if let Some(dir) = env::var_os("TAKEFLOW_CONFIG_DIR") {
         return PathBuf::from(dir);
     }
@@ -155,4 +172,19 @@ pub fn save_settings(patch: SettingsPatch) -> Result<Settings, String> {
     let next = apply_patch(load_settings(), patch);
     save_to(&config_path(), &next)?;
     Ok(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_forward_slash_config_dir_is_tidied_to_one_separator() {
+        let shown = normalize_separators(PathBuf::from("F:/takeflow-target/app-check")).join("config.json").to_string_lossy().to_string();
+        if cfg!(windows) {
+            assert_eq!(shown, "F:\\takeflow-target\\app-check\\config.json");
+        } else {
+            assert_eq!(shown, "F:/takeflow-target/app-check/config.json");
+        }
+    }
 }
