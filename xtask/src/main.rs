@@ -8,6 +8,9 @@
 //!
 //! The generated script is written next to nothing that is tracked: it goes into
 //! the temp directory, so a build leaves only the installer beside the binaries.
+//!
+//! `--source` defaults to `$CARGO_TARGET_DIR/release` when that is set, which keeps
+//! a redirected build directory working without an extra flag.
 
 use std::env;
 use std::fs;
