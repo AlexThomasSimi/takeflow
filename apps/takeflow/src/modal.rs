@@ -256,8 +256,14 @@ fn view(library: &Library) -> View {
     let blocked = !blocked_entries.is_empty();
     let nothing = !blocked && !entries.is_empty() && actionable == 0;
 
+    // Not every conflict is a name someone else holds: a duplicate or an empty
+    // rendered name blocks just as hard, so the title says what actually happens.
     let title = if blocked {
-        format!("{conflicts} name{} already taken", if conflicts == 1 { "" } else { "s" })
+        if conflicts == 1 {
+            "1 take cannot take its new name".to_string()
+        } else {
+            format!("{conflicts} takes cannot take their new names")
+        }
     } else if nothing {
         "Nothing to rename".to_string()
     } else {
@@ -266,10 +272,14 @@ fn view(library: &Library) -> View {
 
     let banner = if blocked {
         let headline = if conflicts == 1 { "1 take keeps the name it has".to_string() } else { format!("{conflicts} takes keep the names they have") };
+        // Only the blocked takes are listed here; the names of the others are in
+        // the library behind the dialog, which is where they are read from.
         let detail = if actionable > 0 {
-            format!("Takeflow will not overwrite a file, so the takes below stay put. The other {actionable} still move to the names shown here.")
+            format!(
+                "Takeflow will not overwrite a file, so the takes below stay put. The other {actionable} still move, to the names in the library's NEW NAME column."
+            )
         } else {
-            "No take has a free name yet. Change the template, or free one of the names below, and open the preview again.".to_string()
+            "Nothing can move with this template yet. Change it, or clear what is in the way, then open the preview again.".to_string()
         };
         Some((headline, detail, theme::WARN))
     } else if nothing {
