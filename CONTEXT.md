@@ -146,6 +146,24 @@ any hand-edited or truncated config loses the folder without a word.
   (`GPUCache`, `DevToolsActivePort`, `DIPS`) from an older webview build. Not
   this binary's doing; safe to delete.
 
+## Reference material the owner pointed at
+
+UI ideas, all React/free-to-copy component galleries: [reactbits.dev](https://reactbits.dev/components/),
+[ui.aceternity.com](https://ui.aceternity.com/components),
+[untitledui.com](https://www.untitledui.com/react/components), and a round-up of copy-paste
+component libraries ([daily.dev](https://daily.dev/posts/top-ui-libraries-with-copy-paste-components-for-developers-vgu9i3lgf)).
+**None of it is droppable here** — Takeflow has no webview and no React, so a look from
+those galleries can only be reproduced by hand in `theme.rs`/`glass.rs` (fills, strokes,
+`CornerRadius`, `Painter`). Treat them as drawings to copy, not dependencies.
+
+Agent tooling for when a job is porting or reverse engineering, not UI:
+[rust-anything](https://github.com/erkamyaman/rust-anything) (record a TS/Python/C/Go/Ruby/Java
+app's behaviour, port it to Rust piece by piece, prove each piece matches) and
+[REA](https://github.com/morluto/rea) (MCP-driven reverse engineering of binaries, Electron apps,
+.NET assemblies and sites). Neither is installed on this machine: no `rea` on PATH, no npm
+global package, no `~/.rea`. Both are MIT and local-first; installing either changes the
+agent's MCP setup, so ask before wiring one in.
+
 ## Where it stands
 
 Version 0.2.3, 107 tests, `rust-ui` level with `origin`. Portable zip in
