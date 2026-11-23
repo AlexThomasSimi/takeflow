@@ -32,7 +32,7 @@ docs/                   architecture notes
 ## Commands
 
 ```sh
-cargo build --release -p takeflow              # the whole app build
+cargo build --release -p takeflow -p takeflow-mcp   # both binaries the zip holds
 cargo test --workspace --all-targets           # tests
 cargo fmt && cargo clippy --workspace --all-targets
 cargo run -p xtask -- portable                  # portable zip, needs no extra tooling

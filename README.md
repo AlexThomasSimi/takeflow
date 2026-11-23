@@ -72,7 +72,7 @@ Vulkan on Linux — and Windows is the supported target today: the platform blur
 the rest of the window builds and runs on the other two.
 
 ```sh
-cargo build --release -p takeflow              # takeflow.exe and takeflow-mcp.exe in target/release
+cargo build --release -p takeflow -p takeflow-mcp   # takeflow.exe and takeflow-mcp.exe in target/release
 cargo test --workspace --all-targets           # the suite
 ```
 

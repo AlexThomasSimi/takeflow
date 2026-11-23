@@ -3,14 +3,15 @@
 //! `cargo run -p xtask -- portable` writes `Takeflow_<version>_x64-portable.zip`
 //! holding `takeflow.exe`, `takeflow-mcp.exe` and a short README.
 //!
-//! Packaging needs nothing but Cargo. The zip is written here, store-only, so no
-//! archiver and no installer toolchain is involved, and the version comes from
-//! `[workspace.package]` so an artifact cannot drift from the binaries.
+//! Packaging needs nothing but Cargo. The task builds both binaries, writes the
+//! zip here store-only, so no archiver and no installer toolchain is involved,
+//! and the version comes from `[workspace.package]` so an artifact cannot drift
+//! from the binaries.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use chrono::{Datelike, Timelike};
 
@@ -70,6 +71,11 @@ fn portable(raw: &[String]) -> Result<PathBuf, String> {
     let options = Options::parse(raw)?;
     let out = options.out_dir.join(format!("Takeflow_{}_x64-portable.zip", options.version));
 
+    // Build here rather than trusting what happens to sit in target/release:
+    // `cargo build -p takeflow` does not touch takeflow-mcp.exe, so a stale MCP
+    // server could ship in a zip named after the new version.
+    build_binaries()?;
+
     let entries = [
         ("takeflow.exe", read_binary(&options.source, "takeflow.exe")?),
         ("takeflow-mcp.exe", read_binary(&options.source, "takeflow-mcp.exe")?),
@@ -80,9 +86,23 @@ fn portable(raw: &[String]) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+fn build_binaries() -> Result<(), String> {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = Command::new(&cargo)
+        .args(["build", "--release", "-p", "takeflow", "-p", "takeflow-mcp"])
+        .current_dir(workspace_root())
+        .status()
+        .map_err(|err| format!("cannot run cargo ({err})"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("cargo build --release failed ({status})"))
+    }
+}
+
 fn read_binary(source: &Path, name: &str) -> Result<Vec<u8>, String> {
     let path = source.join(name);
-    fs::read(&path).map_err(|err| format!("cannot read {} ({err}): run `cargo build --release -p takeflow -p takeflow-mcp` first", path.display()))
+    fs::read(&path).map_err(|err| format!("cannot read {} even after a release build ({err})", path.display()))
 }
 
 fn workspace_root() -> PathBuf {
@@ -117,7 +137,7 @@ impl Options {
         for binary in ["takeflow.exe", "takeflow-mcp.exe"] {
             let path = source.join(binary);
             if !path.is_file() {
-                return Err(format!("{} is missing: run `cargo build --release -p takeflow -p takeflow-mcp` first", path.display()));
+                return Err(format!("{} is missing: a release build should have written it, check CARGO_TARGET_DIR and --source", path.display()));
             }
         }
 
