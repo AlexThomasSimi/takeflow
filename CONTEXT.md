@@ -1,0 +1,155 @@
+# CONTEXT
+
+Everything a fresh chat needs about this repository before touching it, so the
+first ten tool calls aren't rediscovery. `AGENTS.md` holds the rules; this holds
+the environment, the numbers and the traps. Read this, then `AGENTS.md`, then the
+file you actually came for.
+
+Last updated: 2026-11-23, version 0.2.3, branch `rust-ui`.
+
+## What this is
+
+Takeflow: a native Windows app that organizes OBS recordings — scan a folder,
+group clips into sessions by capture time, propose names, rename safely. Pure
+Rust workspace. The window is egui on wgpu; no webview, no HTML/CSS/JS, no
+frontend build, no server, no network, no telemetry, no updater, no account.
+
+| Path | What lives there |
+| --- | --- |
+| `apps/takeflow/` | the only window: `main.rs` (backend choice, titlebar), `state.rs` (library state), `list.rs`, `sidebar.rs`, `modal.rs` (rename + undo dialogs), `theme.rs`, `glass.rs`, `shaders.rs`, `backdrop.rs`, `format.rs` |
+| `crates/takeflow-core/` | every decision: `scan.rs`, `sessions.rs`, `naming.rs`, `plan.rs`, `rename.rs`, `undo.rs`, `settings.rs`, `apps.rs`, `ffprobe.rs`, `diagnostics.rs` |
+| `crates/takeflow-mcp/` | MCP server over stdio, same core |
+| `xtask/` | packaging: portable zip + `.sha256`, nothing but Cargo |
+| `docs/ARCHITECTURE.md` | the flow and the invariants |
+| `ROADMAP.md` | shipped / next / not planned |
+
+## Build environment on this machine
+
+```sh
+export PATH="$USERPROFILE/.cargo/bin:$PATH"   # cargo is not on PATH in Git Bash
+export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
+```
+
+- Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
+  will not fit with anything else; run it alone or expect the cap.
+- Debug build of the app: ~40 s first time, ~9 s incremental.
+- `cargo test --workspace --all-targets`: 107 tests, ~5 s once compiled.
+- Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
+  binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
+- ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
+  `find_ffprobe` also checks beside the exe, PATH and Program Files.
+
+## Checks before saying done
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+cargo build --release -p takeflow
+```
+
+All four, in that order, and report real numbers. If the window changed, say
+whether you actually looked at it — this repo's convention is to admit
+"compiled, never rendered" rather than imply a visual check.
+
+Packaging (needs nothing but Cargo, ~3 min first time):
+
+```sh
+cargo run -p xtask -- portable     # packaging/windows/Takeflow_<ver>_x64-portable.zip + .sha256
+```
+
+## Git
+
+- Remote `origin` = `github.com/AlexThomasSimi/takeflow`, branch `rust-ui`.
+- **Commit email must be the noreply address.** It is set per-repo:
+  `291691826+AlexThomasSimi@users.noreply.github.com`. GitHub rejects a push of
+  commits authored with the gmail address (`GH007: Your push would publish a
+  private email address`). The global config is still gmail, so a fresh clone
+  needs `git config --local user.email ...` before committing.
+- Commit style: imperative subject, one short paragraph saying **why**, no
+  attribution/co-author footer (AGENTS.md forbids it).
+- Workflow habit: every commit gets a fresh-eyes pass — cut what isn't earning
+  its keep — before moving on.
+- `packaging/windows/` is gitignored; zips and checksums are local artifacts and
+  do not date-stamp the repo.
+- `gh` is at `/c/Program Files/GitHub CLI/gh`, logged in as `AlexThomasSimi`
+  (id 291691826). The token lacks `user` and `delete_repo`; `curl` to
+  api.github.com returns 000, so use `gh api` (no leading slash).
+
+## The window and its graphics
+
+- Backend preference lives in `main.rs`: `Renderer` (`Auto`/`Gl`/`Dx12`), env
+  override `TAKEFLOW_BACKEND=gl|dx12` (`WGPU_BACKEND` also read). `Auto` asks for
+  GL first and falls back to DX12 through an adapter selector; Vulkan is never
+  requested because its driver segfaults here.
+- Measured, same 60-take folder: **GL 97 MB** working set, **DX12 318 MB**,
+  auto ~107 MB (the DX12 instance is still created for the fallback). Nearly all
+  of it is driver, not app: the backdrop targets are ~6.4 MB at 1180×680.
+- The window is transparent and draws its own glass; `apps/takeflow/src/backdrop.rs`
+  applies the platform acrylic. Nothing here has been visually verified against
+  screenshots — say so when reporting.
+- No dev server, no hot reload: change → rebuild → `cargo run -p takeflow`.
+
+## Measuring memory (and how it bites)
+
+Launch the exe with PowerShell, sample `WorkingSet64`, kill by PID:
+
+```powershell
+$p = Start-Process -FilePath 'F:/takeflow-target/release/takeflow.exe' -PassThru
+Start-Sleep -Seconds 10; $p.Refresh(); $p.WorkingSet64/1MB; Stop-Process -Id $p.Id -Force
+```
+
+To measure with a folder loaded, point `TAKEFLOW_CONFIG_DIR` at a scratch dir
+holding `config.json`. Two traps, both real:
+
+1. **`Settings` has no per-field default.** A `config.json` missing
+   `ffprobePath` (or any other field) fails to parse, `load_settings` silently
+   falls back to defaults, and the app opens with no folder. Write every field:
+   `{"folder":...,"gapMinutes":15,"nameTemplate":"{n} - {fps}fps","numbering":"global","ffprobePath":null,"presets":{}}`.
+2. **Backslash escaping.** Bash heredocs writing Windows paths produce `\U`
+   escapes and invalid JSON. Use forward slashes in the JSON (`Path` accepts
+   them) and validate with `Get-Content -Raw | ConvertFrom-Json`.
+
+A silent settings fallback is a genuine product wart worth fixing at some point:
+any hand-edited or truncated config loses the folder without a word.
+
+## Core behaviour worth holding in your head
+
+- Scan is recursive; the supported extensions come from `VIDEO_EXTENSIONS` and
+  every human-facing list/description is derived from it (`video_extensions_phrase`,
+  `gap_choices_phrase`, `SESSION_GROUPING`) so copy cannot drift.
+- Capture time is the earlier of file creation time and `mtime - duration`, so a
+  copy keeps the take's real time.
+- Two rename paths, deliberately: `rename_with_plan` refuses a folder with any
+  conflict (used by `takeflow-mcp`), and `rename_ready_entries` applies an
+  already-previewed plan's conflict-free entries so the dialog's numbering is
+  exactly what lands. Both call `verify_entries` (each source still inside the
+  scanned folder, no `..`, still present) before touching a file.
+- A rename is all-or-nothing through temporary names; `apply_rename_plan` counts
+  conflicted/unchanged entries as `unchanged` and never overwrites. Do not weaken
+  this; new rules need a test in `crates/takeflow-core/tests/rename_safety.rs`.
+- Undo writes `last-rename.json` beside `config.json` in `%APPDATA%\Takeflow`
+  (`TAKEFLOW_CONFIG_DIR` overrides). A run that moved nothing keeps the previous
+  record.
+- Settings are JSON in `%APPDATA%\Takeflow\config.json`; per-folder name presets
+  are keyed by `folder_key`, and `effective_template` is the single resolver used
+  by preview, rename and MCP.
+
+## Known limits (don't "fix" these by accident)
+
+- Symlinked folders are not followed; unreadable subfolders are skipped silently.
+- Two same-named takes in one folder sort by exact name, then path.
+- A downloader resetting mtime still defeats capture-time recovery.
+- Conflict rows list up to six blocked takes plus "and N more…"; the ready takes
+  are shown in the library's NEW NAME column, not in the dialog.
+- `%APPDATA%\Takeflow` on this machine also holds ~17 MB of Chromium leftovers
+  (`GPUCache`, `DevToolsActivePort`, `DIPS`) from an older webview build. Not
+  this binary's doing; safe to delete.
+
+## Where it stands
+
+Version 0.2.3, 107 tests, `rust-ui` level with `origin`. Portable zip in
+`packaging/windows/` predates the GL switch — re-run `xtask portable` before
+handing someone an archive. Backlog order agreed so far: per-take choices in the
+conflict review, watched folder offering a plan (never renaming on its own),
+then scan performance.
