@@ -78,14 +78,10 @@ fn initialize_tools_and_full_rename_flow() {
     let names: Vec<&str> = tools["result"]["tools"].as_array().expect("tools array").iter().filter_map(|tool| tool["name"].as_str()).collect();
     assert_eq!(names, vec!["takeflow_get_settings", "takeflow_set_settings", "takeflow_scan", "takeflow_preview_rename", "takeflow_rename"]);
 
-    // What a tool promises has to come from the core, or it drifts from what the
-    // scan and the session grouping actually do.
+    // What the scan promises is built from the core, not from a summary kept here.
     let tools = tools["result"]["tools"].as_array().expect("tools array");
-    let scan = tools.iter().find(|tool| tool["name"] == "takeflow_scan").expect("scan tool");
-    let description = scan["description"].as_str().expect("scan description");
-    for extension in takeflow_core::VIDEO_EXTENSIONS {
-        assert!(description.contains(extension), "{extension} missing from: {description}");
-    }
+    let description = tools.iter().find(|tool| tool["name"] == "takeflow_scan").expect("scan tool")["description"].as_str().expect("desc");
+    assert!(description.contains(&takeflow_core::video_extensions_phrase()), "{description}");
     assert!(description.contains(takeflow_core::SESSION_GROUPING), "{description}");
 
     let settings = session.request(
