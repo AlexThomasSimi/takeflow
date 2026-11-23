@@ -18,7 +18,7 @@ pub use naming::{build_plan, render_template, sanitize_base_name, PreviewOptions
 pub use plan::{preview_plan, rename_with_plan, PlanOptions};
 pub use rename::apply_rename_plan;
 pub use scan::{capture_time_ms, probe_recordings, read_library, recording_start_ms, refine_capture_times, relative_folder, scan_folder, ScanOptions};
-pub use sessions::{group_into_sessions, sort_recordings};
+pub use sessions::{group_into_sessions, sort_recordings, SESSION_GROUPING};
 pub use settings::{
     apply_patch, config_dir, config_path, effective_template, folder_key, load_from, load_settings, preset_for, save_preset, save_settings, save_to,
     with_preset, SettingsPatch,

@@ -1,5 +1,9 @@
 use crate::model::{Recording, Session};
 
+/// The rule this module implements, in one sentence, so the MCP tool says what
+/// takes become sessions rather than keeping its own summary of it.
+pub const SESSION_GROUPING: &str = "grouped into sessions by capture time and the configured time gap";
+
 /// Stable ordering: capture time (with exact time), then file name, then path —
 /// subfolders can hold takes with the same name, and the path keeps the order,
 /// and so the numbering, stable from one scan to the next.

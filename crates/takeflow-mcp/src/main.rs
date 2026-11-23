@@ -5,8 +5,9 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use takeflow_core::naming::{format_duration, format_fps};
 use takeflow_core::{
-    config_path, effective_template, group_into_sessions, load_settings, preset_for, preview_plan, probe_status, read_library, rename_with_plan, save_settings,
-    NumberingScope, PlanOptions, ProbeStatus, Recording, SettingsPatch, GAP_CHOICES,
+    config_path, effective_template, gap_choices_phrase, group_into_sessions, load_settings, preset_for, preview_plan, probe_status, read_library,
+    rename_with_plan, save_settings, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus, Recording, SettingsPatch, GAP_CHOICES,
+    SESSION_GROUPING,
 };
 
 // The version an agent sees in the handshake has to be the build it is actually
@@ -364,12 +365,15 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "takeflow_set_settings",
             "title": "Update Takeflow settings",
-            "description": "Persist the recording folder, session gap (5/10/15/30/45/60/120 minutes), the global name template such as \"{n} - {fps}fps\", or numbering scope. A folder with its own template keeps it.",
+            "description": format!(
+                "Persist the recording folder, session gap ({} minutes), the global name template such as \"{{n}} - {{fps}}fps\", or numbering scope. A folder with its own template keeps it.",
+                gap_choices_phrase()
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "folder": { "type": "string", "description": "Absolute path to the OBS recording folder." },
-                    "gapMinutes": { "type": "number", "description": "Session gap in minutes: 5, 10, 15, 30, 45, 60 or 120." },
+                    "gapMinutes": { "type": "number", "description": format!("Session gap in minutes: {}.", gap_choices_phrase()) },
                     "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session} {app}" },
                     "numbering": { "type": "string", "enum": ["global", "session"] }
                 },
@@ -379,7 +383,11 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "takeflow_scan",
             "title": "Scan recordings",
-            "description": "List video files (.mp4 .mkv .mov .avi .webm .m4v) in the recording folder, grouped into sessions by date created and the configured time gap, plus the detected game or app of every take. Read-only.",
+            "description": format!(
+                "List video files ({}) in the recording folder and its subfolders, {}, plus the detected game or app of every take. Read-only.",
+                video_extensions_phrase(),
+                SESSION_GROUPING
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use takeflow_core::{
-    capture_time_ms, is_video_extension, recording_start_ms, refine_capture_times, relative_folder, scan_folder, video_extensions_phrase, MediaInfo, Recording,
-    ScanOptions, VIDEO_EXTENSIONS,
+    capture_time_ms, gap_choices_phrase, is_video_extension, recording_start_ms, refine_capture_times, relative_folder, scan_folder, video_extensions_phrase,
+    MediaInfo, Recording, ScanOptions, GAP_CHOICES, VIDEO_EXTENSIONS,
 };
 
 const BASE: i64 = 1_763_137_200_000;
@@ -90,6 +90,15 @@ fn the_extension_sentence_names_every_extension() {
         assert!(phrase.contains(extension), "{extension} missing from: {phrase}");
     }
     assert!(phrase.ends_with("and .mts"), "unexpected ending: {phrase}");
+}
+
+#[test]
+fn the_gap_sentence_names_every_choice() {
+    let phrase = gap_choices_phrase();
+    for minutes in GAP_CHOICES {
+        assert!(phrase.contains(&minutes.to_string()), "{minutes} missing from: {phrase}");
+    }
+    assert!(phrase.ends_with("and 120"), "unexpected ending: {phrase}");
 }
 
 #[test]

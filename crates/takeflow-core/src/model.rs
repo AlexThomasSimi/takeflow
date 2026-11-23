@@ -13,15 +13,26 @@ pub fn is_video_extension(ext: &str) -> bool {
     VIDEO_EXTENSIONS.contains(&lower.as_str())
 }
 
-/// The supported extensions as one readable sentence, so the window does not
-/// keep a second copy of the list that drifts from what the scan accepts.
+/// The supported extensions as one readable sentence, so the window and the MCP
+/// server do not keep second copies of the list that drift from what the scan
+/// accepts.
 pub fn video_extensions_phrase() -> String {
+    and_list(VIDEO_EXTENSIONS.iter().map(|extension| extension.to_string()).collect())
+}
+
+/// The gap choices as one readable sentence, for the same reason.
+pub fn gap_choices_phrase() -> String {
+    and_list(GAP_CHOICES.iter().map(u32::to_string).collect())
+}
+
+/// "a, b and c", the shape both phrases have.
+fn and_list(items: Vec<String>) -> String {
     let mut phrase = String::new();
-    for (index, extension) in VIDEO_EXTENSIONS.iter().enumerate() {
+    for (index, item) in items.iter().enumerate() {
         if index > 0 {
-            phrase.push_str(if index + 1 == VIDEO_EXTENSIONS.len() { " and " } else { ", " });
+            phrase.push_str(if index + 1 == items.len() { " and " } else { ", " });
         }
-        phrase.push_str(extension);
+        phrase.push_str(item);
     }
     phrase
 }
