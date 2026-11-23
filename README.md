@@ -29,7 +29,7 @@ _One folder, six OBS takes, grouped into two sessions — with the names it prop
 | | | |
 | --- | --- | --- |
 | **🔍 Knows what it is looking at** | **✍️ Names you can search** | **🛡️ Refuses to guess** |
-| Clips are grouped by the time between them, not by filename, so a rename never splits one recording run into two. | A deterministic template turns `Replay 2026-11-18 20-14-07.mkv` into `2026-11-18 - 1 - 1.mkv`, previewed before anything moves. | A rename runs only when the plan is complete and conflict-free. A missing file or duplicate target aborts with the folder untouched. |
+| Clips are grouped by when they were captured, not by filename, so a rename never splits one recording run into two. | A deterministic template turns `Replay 2026-11-18 20-14-07.mkv` into `2026-11-18 - 1 - 1.mkv`, previewed before anything moves. | A rename runs only when the plan is complete and conflict-free. A missing file or duplicate target aborts with the folder untouched. |
 
 ## Nothing moves until you approve it
 
