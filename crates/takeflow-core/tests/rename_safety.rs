@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use takeflow_core::{apply_rename_plan, load_undo_from, save_undo_to, undo_from, PlanConflict, PlanEntry, RenameReport};
+use takeflow_core::{
+    apply_rename_plan, load_undo_from, rename_with_plan, save_undo_to, scan_folder, undo_from, NumberingScope, PlanConflict, PlanEntry, PlanOptions,
+    RenameReport, ScanOptions,
+};
 
 fn temp_dir() -> tempfile::TempDir {
     tempfile::tempdir().expect("temp dir")
@@ -320,6 +323,46 @@ fn undo_requires_confirmation() {
     assert!(undo_from(&record, false).is_err());
     assert_eq!(names(dir), vec!["1 - 60fps.mp4", "2 - 30fps.mp4"]);
     assert!(load_undo_from(&record).is_some());
+}
+
+#[test]
+fn renames_a_subfolder_take_where_it_lives() {
+    let temp = temp_dir();
+    let root = temp.path();
+    let nested = root.join("Sessions");
+    fs::create_dir(&nested).expect("mkdir");
+    write(root, "a.mp4", "A");
+    write(&nested, "b.mp4", "B");
+
+    let recordings = scan_folder(root, &ScanOptions { ffprobe_path: None, probe: false }).expect("scan").recordings;
+    assert_eq!(recordings.len(), 2);
+
+    let options = PlanOptions { template: "{n} - {fps}fps", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None };
+    let (_plan, report) = rename_with_plan(root, &recordings, &options, true).expect("rename");
+
+    assert_eq!(report.renamed.len(), 2);
+    assert!(report.failed.is_empty());
+
+    // Each take was renamed inside its own folder, not pulled up into the root.
+    let root_files: Vec<String> = names(root).into_iter().filter(|name| name.ends_with(".mp4")).collect();
+    assert_eq!(root_files.len(), 1);
+    assert_eq!(read(root, &root_files[0]), "A");
+    let nested_files = names(&nested);
+    assert_eq!(nested_files.len(), 1);
+    assert!(nested_files[0].ends_with(".mp4"));
+    assert_eq!(read(&nested, &nested_files[0]), "B");
+
+    // The record knows where each file lives, so undo can put both names back.
+    let store = temp_dir();
+    let record = store.path().join("last-rename.json");
+    save_undo_to(&record, root, &report).expect("record");
+    let undone = undo_from(&record, true).expect("undo");
+
+    assert_eq!(undone.renamed.len(), 2);
+    assert_eq!(read(root, "a.mp4"), "A");
+    assert_eq!(read(&nested, "b.mp4"), "B");
+    assert!(leftovers(root).is_empty());
+    assert!(leftovers(&nested).is_empty());
 }
 
 #[test]

@@ -82,7 +82,7 @@ pub fn apply_rename_plan(entries: &[PlanEntry], confirmed: bool) -> Result<Renam
         })();
 
         match outcome {
-            Ok(()) => report.renamed.push(RenamedPair { from: entry.from.clone(), to: entry.to.clone() }),
+            Ok(()) => report.renamed.push(RenamedPair { from: entry.from.clone(), to: entry.to.clone(), path: target.to_string_lossy().to_string() }),
             Err(error) => {
                 let _ = fs::rename(&temp, &from);
                 report.failed.push(RenameFailure { path: entry.path.clone(), file_name: entry.from.clone(), error });

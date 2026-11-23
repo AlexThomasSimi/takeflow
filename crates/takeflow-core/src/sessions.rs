@@ -8,6 +8,9 @@ pub fn sort_recordings(recordings: &[Recording]) -> Vec<Recording> {
             .cmp(&b.created_at_ms)
             .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
             .then_with(|| a.file_name.cmp(&b.file_name))
+            // Subfolders can hold takes with the same name; the path keeps
+            // numbering stable from one scan to the next.
+            .then_with(|| a.path.cmp(&b.path))
     });
     ordered
 }

@@ -24,11 +24,15 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
                 ffprobe                                    preflight (all files)
 ```
 
-1. **Scan** (`scan.rs`) walks the folder (not recursively by default), keeps
-   known video extensions, and asks `ffprobe` for durations — one process per
-   file, with a timeout. `ffprobe` is looked for beside the executable first,
-   then on `PATH`, and a missing one degrades rather than fails.
-2. **Sessions** (`sessions.rs`) sorts clips by modification time and starts a new
+1. **Scan** (`scan.rs`) walks the folder and every subfolder below it (folder
+   links are not followed), keeps known video extensions, and asks `ffprobe` for
+   durations — one process per file, with a timeout. `ffprobe` is looked for
+   beside the executable first, then on `PATH`, and a missing one degrades rather
+   than fails. A take's capture time starts as the earlier of creation and
+   modification time, then moves to modification minus duration once `ffprobe`
+   has one: a copy resets creation time, but the end stamp and the length still
+   say when the recording began.
+2. **Sessions** (`sessions.rs`) sorts clips by capture time and starts a new
    session when the gap exceeds the configured threshold. Filenames are never
    the grouping signal, so a manual rename does not split a run.
 3. **Apps** (`apps.rs`) works out what was recorded: the container's title tag

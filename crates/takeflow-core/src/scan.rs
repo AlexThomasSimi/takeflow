@@ -23,13 +23,18 @@ fn timestamp_ms(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH).map(|duration| duration.as_millis() as i64).unwrap_or(0)
 }
 
-/// When a recording was captured, in milliseconds since the Unix epoch.
+/// When a recording was captured, in milliseconds since the Unix epoch, from the
+/// file stamps alone.
 ///
 /// Copying or downloading a file keeps its content but gives it a fresh creation
 /// time, so a folder that was moved here would otherwise be ordered by when it
 /// landed rather than when it was recorded. The earlier of the two stamps is the
 /// one that still belongs to the recording; a file written normally has a
 /// creation time no later than its modification time, so it is unaffected.
+///
+/// This is the guess made before probing. Once `ffprobe` has read a duration,
+/// `recording_start_ms` turns the modification stamp back into the actual start,
+/// which is more precise than either stamp.
 pub fn capture_time_ms(created_ms: i64, modified_ms: i64) -> i64 {
     match (created_ms, modified_ms) {
         (created, modified) if created > 0 && modified > 0 => created.min(modified),
@@ -39,56 +44,111 @@ pub fn capture_time_ms(created_ms: i64, modified_ms: i64) -> i64 {
     }
 }
 
-/// Lists video files in a folder (top level only). Files are read, never written.
-pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutput, String> {
-    let entries = std::fs::read_dir(folder).map_err(|error| format!("could not read {}: {error}", folder.display()))?;
-
-    let mut recordings: Vec<Recording> = Vec::new();
-    let mut skipped_files: usize = 0;
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        match entry.file_type() {
-            Ok(file_type) if file_type.is_file() => {}
-            _ => {
-                skipped_files += 1;
-                continue;
-            }
-        }
-
-        let ext = path.extension().map(|value| format!(".{}", value.to_string_lossy().to_lowercase())).unwrap_or_default();
-        if !is_video_extension(&ext) {
-            skipped_files += 1;
-            continue;
-        }
-
-        let Ok(metadata) = entry.metadata() else {
-            skipped_files += 1;
-            continue;
-        };
-
-        let modified = timestamp_ms(metadata.modified().unwrap_or(UNIX_EPOCH));
-        let created = capture_time_ms(metadata.created().map(timestamp_ms).unwrap_or(0), modified);
-
-        recordings.push(Recording {
-            path: path.to_string_lossy().to_string(),
-            file_name: entry.file_name().to_string_lossy().to_string(),
-            ext,
-            size_bytes: metadata.len(),
-            created_at_ms: created,
-            modified_at_ms: modified,
-            media: None,
-            probe_error: None,
-            app: None,
-        });
+/// When a recording started, in milliseconds since the Unix epoch.
+///
+/// A take is finished being written when its file is last modified, so the
+/// modification stamp is the end of the recording — and, unlike the creation
+/// stamp, it is the one a copy or a download keeps. Subtracting the duration
+/// `ffprobe` read from the file walks back to when it began. `None` when there
+/// is no usable duration or stamp, which leaves `capture_time_ms`'s answer.
+pub fn recording_start_ms(modified_ms: i64, duration_sec: Option<f64>) -> Option<i64> {
+    let duration = duration_sec?;
+    if modified_ms <= 0 || !duration.is_finite() || duration <= 0.0 {
+        return None;
     }
+    let start = modified_ms - (duration * 1000.0).round() as i64;
+    (start > 0).then_some(start)
+}
 
+fn sort_by_capture_time(recordings: &mut [Recording]) {
     recordings.sort_by(|a, b| {
         a.created_at_ms
             .cmp(&b.created_at_ms)
             .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
             .then_with(|| a.file_name.cmp(&b.file_name))
+            // Subfolders can hold takes with the same name; the path keeps the
+            // order stable from one scan to the next.
+            .then_with(|| a.path.cmp(&b.path))
     });
+}
+
+/// Replaces the metadata guess with the start `ffprobe`'s duration works out,
+/// then restores capture order. A no-op for takes without a duration.
+///
+/// The earliest evidence wins: a normally written file keeps its creation stamp,
+/// while a copied one moves from its copy time back to the take's real start.
+pub fn refine_capture_times(recordings: &mut [Recording]) {
+    for recording in recordings.iter_mut() {
+        let duration = recording.media.as_ref().and_then(|media| media.duration_sec);
+        if let Some(start) = recording_start_ms(recording.modified_at_ms, duration) {
+            recording.created_at_ms = recording.created_at_ms.min(start);
+        }
+    }
+    sort_by_capture_time(recordings);
+}
+
+/// Lists video files in a folder and in every folder below it. Folders that are
+/// symbolic links are not followed, so a link back into the tree cannot loop,
+/// and a subfolder that cannot be read is left out rather than failing the scan.
+/// Files are read, never written.
+pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutput, String> {
+    let mut pending = vec![std::fs::read_dir(folder).map_err(|error| format!("could not read {}: {error}", folder.display()))?];
+
+    let mut recordings: Vec<Recording> = Vec::new();
+    let mut skipped_files: usize = 0;
+
+    while let Some(entries) = pending.pop() {
+        for entry in entries.flatten() {
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(_) => {
+                    skipped_files += 1;
+                    continue;
+                }
+            };
+
+            if file_type.is_dir() {
+                if let Ok(child) = std::fs::read_dir(entry.path()) {
+                    pending.push(child);
+                }
+                continue;
+            }
+
+            if !file_type.is_file() {
+                skipped_files += 1;
+                continue;
+            }
+
+            let path = entry.path();
+            let ext = path.extension().map(|value| format!(".{}", value.to_string_lossy().to_lowercase())).unwrap_or_default();
+            if !is_video_extension(&ext) {
+                skipped_files += 1;
+                continue;
+            }
+
+            let Ok(metadata) = entry.metadata() else {
+                skipped_files += 1;
+                continue;
+            };
+
+            let modified = timestamp_ms(metadata.modified().unwrap_or(UNIX_EPOCH));
+            let created = capture_time_ms(metadata.created().map(timestamp_ms).unwrap_or(0), modified);
+
+            recordings.push(Recording {
+                path: path.to_string_lossy().to_string(),
+                file_name: entry.file_name().to_string_lossy().to_string(),
+                ext,
+                size_bytes: metadata.len(),
+                created_at_ms: created,
+                modified_at_ms: modified,
+                media: None,
+                probe_error: None,
+                app: None,
+            });
+        }
+    }
+
+    sort_by_capture_time(&mut recordings);
 
     let probe = probe_status(options.ffprobe_path);
     if options.probe {
@@ -102,6 +162,7 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
             }
         }
     }
+    refine_capture_times(&mut recordings);
 
     // The file name is all there is before probing; a container title, when the
     // recorder wrote one, can still correct it later.
@@ -167,6 +228,7 @@ pub fn read_library(folder: &Path, ffprobe_path: Option<&str>, probe: bool, on_p
             }
         }
     }
+    refine_capture_times(&mut output.recordings);
 
     crate::apps::assign_apps(&mut output.recordings);
 

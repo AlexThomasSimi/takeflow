@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use chrono::{Local, TimeZone};
 
@@ -152,8 +153,10 @@ pub struct PreviewOptions<'a> {
     pub gap_minutes: u32,
     /// Only plan names for these paths; when omitted every recording is planned.
     pub only_paths: Option<&'a HashSet<String>>,
-    /// Current on-disk names in the folder; compared case-insensitively.
-    pub existing_names: &'a [String],
+    /// Current on-disk names, keyed by the folder they are in; compared
+    /// case-insensitively. Keeping the folder is what lets a take in a subfolder
+    /// share a name with a file in the folder above it.
+    pub existing_names: &'a BTreeMap<PathBuf, Vec<String>>,
 }
 
 /**
@@ -162,9 +165,10 @@ pub struct PreviewOptions<'a> {
  */
 pub fn build_plan(recordings: &[Recording], options: &PreviewOptions<'_>) -> RenamePlan {
     let sessions = group_into_sessions(recordings, options.gap_minutes);
-    let existing: HashSet<String> = options.existing_names.iter().map(|name| name.to_lowercase()).collect();
+    let existing: HashSet<(PathBuf, String)> =
+        options.existing_names.iter().flat_map(|(directory, names)| names.iter().map(move |name| (directory.clone(), name.to_lowercase()))).collect();
     let mut entries: Vec<PlanEntry> = Vec::new();
-    let mut used_targets: HashMap<String, String> = HashMap::new();
+    let mut used_targets: HashMap<(PathBuf, String), String> = HashMap::new();
     let mut global_counter: usize = 0;
 
     for session in &sessions {
@@ -188,7 +192,9 @@ pub fn build_plan(recordings: &[Recording], options: &PreviewOptions<'_>) -> Ren
 
             let base = render_template(options.template, &TemplateContext { n, session_number: session.index + 1, recording });
             let to = format!("{}{}", base, recording.ext);
-            let target_key = to.to_lowercase();
+            // A target name only has to be free in the take's own folder.
+            let directory = Path::new(&recording.path).parent().map(Path::to_path_buf).unwrap_or_default();
+            let target_key = (directory, to.to_lowercase());
             let current_key = recording.file_name.to_lowercase();
 
             let mut conflict = PlanConflict::None;
@@ -199,7 +205,7 @@ pub fn build_plan(recordings: &[Recording], options: &PreviewOptions<'_>) -> Ren
             } else if let Some(other) = used_targets.get(&target_key) {
                 conflict = PlanConflict::Duplicate;
                 detail = Some(format!("Same target name as {}", other));
-            } else if target_key != current_key && existing.contains(&target_key) {
+            } else if target_key.1 != current_key && existing.contains(&target_key) {
                 conflict = PlanConflict::Exists;
                 detail = Some("A file with this name already exists".to_string());
             } else if base.is_empty() {

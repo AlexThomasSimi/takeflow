@@ -69,6 +69,21 @@ fn same_ignoring_case(left: &Path, right: &Path) -> bool {
     left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
 }
 
+/// Where a renamed file is now: the path the rename recorded, or the scanned
+/// folder plus the new name for records written before paths were stored.
+fn current_file(folder: &Path, pair: &RenamedPair) -> PathBuf {
+    if pair.path.is_empty() {
+        folder.join(&pair.to)
+    } else {
+        PathBuf::from(&pair.path)
+    }
+}
+
+/// The recorded original name, back in the folder the take lives in.
+fn original_file(current: &Path, pair: &RenamedPair) -> PathBuf {
+    current.parent().unwrap_or_else(|| Path::new(".")).join(&pair.from)
+}
+
 /// Puts the recorded names back, all or nothing.
 pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
     if !confirmed {
@@ -84,13 +99,13 @@ pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
         if pair.from == pair.to {
             continue;
         }
-        let current = folder.join(&pair.to);
+        let current = current_file(&folder, pair);
         let metadata = fs::metadata(&current).map_err(|_| format!("{} is no longer in the folder; nothing was undone.", pair.to))?;
         if !metadata.is_file() {
             return Err(format!("{} is no longer a file; nothing was undone.", pair.to));
         }
 
-        let original = folder.join(&pair.from);
+        let original = original_file(&current, pair);
         if path_exists(&original) && !same_ignoring_case(&current, &original) {
             return Err(format!("{} is taken again; nothing was undone.", pair.from));
         }
@@ -106,7 +121,7 @@ pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
         if pair.from == pair.to {
             continue;
         }
-        let current = folder.join(&pair.to);
+        let current = current_file(&folder, pair);
         let temp = temp_path_for(&current);
         match fs::rename(&current, &temp) {
             Ok(()) => staged.push((pair, temp)),
@@ -118,11 +133,11 @@ pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
 
     // Phase 2: temporary names back to the originals.
     for (pair, temp) in staged {
-        let target = folder.join(&pair.from);
+        let target = original_file(&current_file(&folder, pair), pair);
         match fs::rename(&temp, &target) {
-            Ok(()) => report.renamed.push(RenamedPair { from: pair.to.clone(), to: pair.from.clone() }),
+            Ok(()) => report.renamed.push(RenamedPair { from: pair.to.clone(), to: pair.from.clone(), path: target.to_string_lossy().to_string() }),
             Err(error) => {
-                let _ = fs::rename(&temp, folder.join(&pair.to));
+                let _ = fs::rename(&temp, current_file(&folder, pair));
                 report.failed.push(RenameFailure { path: target.to_string_lossy().to_string(), file_name: pair.from.clone(), error: error.to_string() });
             }
         }

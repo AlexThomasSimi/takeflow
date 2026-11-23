@@ -154,6 +154,10 @@ pub struct RenamePlan {
 pub struct RenamedPair {
     pub from: String,
     pub to: String,
+    /// Where the file sits after the rename. Records written before subfolders
+    /// were scanned have none, and undo falls back to the folder plus `to`.
+    #[serde(default)]
+    pub path: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
