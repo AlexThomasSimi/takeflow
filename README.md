@@ -17,7 +17,7 @@
   <img alt="Linux" src="https://img.shields.io/badge/Linux-builds-3a3a3a?style=flat-square&logo=linux&logoColor=white">
   <img alt="100% Rust: no webview, no JavaScript" src="https://img.shields.io/badge/Rust-100%25-b7410e?style=flat-square&logo=rust">
   <img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-3a3a3a?style=flat-square">
-  <img alt="Status: 0.2.2" src="https://img.shields.io/badge/status-0.2.2-2ea043?style=flat-square">
+  <img alt="Status: 0.2.3" src="https://img.shields.io/badge/status-0.2.3-2ea043?style=flat-square">
 </p>
 
 ![The Takeflow window: two sessions of OBS takes, each row showing the original file name, date created, resolution, frame rate, length and the proposed new name](docs/images/library.jpg)
@@ -78,7 +78,7 @@ cargo test --workspace --all-targets           # the suite
 ```
 
 Windows builds are attached to each [release](https://github.com/AlexThomasSimi/takeflow/releases/latest) —
-currently `Takeflow_0.2.2_x64-portable.zip`, with a `.sha256` beside it. Unzip it anywhere and run
+currently `Takeflow_0.2.3_x64-portable.zip`, with a `.sha256` beside it. Unzip it anywhere and run
 `takeflow.exe`: nothing is installed, there are no shortcuts or registry entries, and your settings
 live in `%APPDATA%\Takeflow`. The build is unsigned, so SmartScreen may ask once before the first run.
 `cargo run -p xtask -- portable` produces the same zip from source, using nothing but Cargo.
