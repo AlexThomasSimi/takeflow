@@ -60,20 +60,8 @@ pub fn recording_start_ms(modified_ms: i64, duration_sec: Option<f64>) -> Option
     (start > 0).then_some(start)
 }
 
-fn sort_by_capture_time(recordings: &mut [Recording]) {
-    recordings.sort_by(|a, b| {
-        a.created_at_ms
-            .cmp(&b.created_at_ms)
-            .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
-            .then_with(|| a.file_name.cmp(&b.file_name))
-            // Subfolders can hold takes with the same name; the path keeps the
-            // order stable from one scan to the next.
-            .then_with(|| a.path.cmp(&b.path))
-    });
-}
-
 /// Replaces the metadata guess with the start `ffprobe`'s duration works out,
-/// then restores capture order. A no-op for takes without a duration.
+/// then restores capture order. Takes without a duration keep their stamp.
 ///
 /// The earliest evidence wins: a normally written file keeps its creation stamp,
 /// while a copied one moves from its copy time back to the take's real start.
@@ -84,7 +72,20 @@ pub fn refine_capture_times(recordings: &mut [Recording]) {
             recording.created_at_ms = recording.created_at_ms.min(start);
         }
     }
-    sort_by_capture_time(recordings);
+    crate::sessions::sort_in_place(recordings);
+}
+
+/// The folder a take sits in, relative to the scanned folder, for the list.
+///
+/// `None` when the take is directly in the scanned folder or outside it, so a row
+/// only names a folder when there is one to name; a flat library would otherwise
+/// repeat the same line on every take.
+pub fn relative_folder(path: &str, root: &str) -> Option<String> {
+    let relative = Path::new(path).parent()?.strip_prefix(root).ok()?;
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+    Some(relative.to_string_lossy().to_string())
 }
 
 /// Lists video files in a folder and in every folder below it. Folders that are
@@ -108,9 +109,7 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
             };
 
             if file_type.is_dir() {
-                if let Ok(child) = std::fs::read_dir(entry.path()) {
-                    pending.push(child);
-                }
+                pending.extend(std::fs::read_dir(entry.path()).ok());
                 continue;
             }
 
@@ -148,7 +147,7 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
         }
     }
 
-    sort_by_capture_time(&mut recordings);
+    crate::sessions::sort_in_place(&mut recordings);
 
     let probe = probe_status(options.ffprobe_path);
     if options.probe {
@@ -161,8 +160,8 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
                 }
             }
         }
+        refine_capture_times(&mut recordings);
     }
-    refine_capture_times(&mut recordings);
 
     // The file name is all there is before probing; a container title, when the
     // recorder wrote one, can still correct it later.

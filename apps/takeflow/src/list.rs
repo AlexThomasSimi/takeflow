@@ -186,7 +186,7 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
                     key: format!("session-{}", session.index),
                     all_selected,
                 };
-                group_card(ui, &card, &library.selected, &plan, &mut actions);
+                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions);
             }
         }
         LibraryView::Apps => {
@@ -200,7 +200,7 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
                     key: format!("app-{}", group.key),
                     all_selected,
                 };
-                group_card(ui, &card, &library.selected, &plan, &mut actions);
+                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions);
             }
         }
     }
@@ -241,7 +241,14 @@ struct Card<'a> {
     all_selected: bool,
 }
 
-fn group_card(ui: &mut Ui, card: &Card<'_>, selected: &HashSet<String>, plan: &HashMap<&str, &PlanEntry>, actions: &mut Vec<(String, bool)>) {
+fn group_card(
+    ui: &mut Ui,
+    card: &Card<'_>,
+    selected: &HashSet<String>,
+    plan: &HashMap<&str, &PlanEntry>,
+    folder: Option<&str>,
+    actions: &mut Vec<(String, bool)>,
+) {
     let (title, range, meta, recordings, key, all_selected) = (&card.title, card.range.clone(), &card.meta, card.recordings, &card.key, card.all_selected);
     let outer = theme::glass(18, egui::Margin { left: 0, right: 0, top: 10, bottom: 12 }).show(ui, |ui| {
         let width = ui.available_width();
@@ -301,14 +308,14 @@ fn group_card(ui: &mut Ui, card: &Card<'_>, selected: &HashSet<String>, plan: &H
             let box_rect = Rect::from_center_size(pos2(row.left() + columns.x[0] + columns.w[0] / 2.0, row.center().y), vec2(15.0, 15.0));
             theme::paint_checkbox(painter, box_rect, is_selected, false);
 
-            row_cells(painter, &columns, row, recording, plan.get(recording.path.as_str()).copied());
+            row_cells(painter, &columns, row, recording, plan.get(recording.path.as_str()).copied(), folder);
         }
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);
 }
 
-fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &Recording, entry: Option<&PlanEntry>) {
+fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &Recording, entry: Option<&PlanEntry>, folder: Option<&str>) {
     let stack_top = row.center().y - 11.0;
     // `columns.x` is relative to the card; the card starts where the row starts.
     let left = row.left();
@@ -316,7 +323,7 @@ fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &
     let name = theme::single_line(painter, &recording.file_name, FontId::proportional(12.5), theme::INK, columns.w[1]);
     painter.galley(pos2(left + columns.x[1], stack_top - 2.0), name.clone(), theme::INK);
 
-    let sub = theme::single_line(painter, &format::recording_note(recording), FontId::proportional(10.0), theme::FAINT, columns.w[1]);
+    let sub = theme::single_line(painter, &format::row_note(recording, folder), FontId::proportional(10.0), theme::FAINT, columns.w[1]);
     painter.galley(pos2(left + columns.x[1], stack_top + name.size().y + 1.0), sub, theme::FAINT);
 
     let date = theme::single_line(painter, &format::format_created(recording.created_at_ms), FontId::proportional(11.0), theme::MUTED, columns.w[2]);

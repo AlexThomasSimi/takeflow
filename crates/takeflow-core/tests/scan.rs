@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use takeflow_core::{
-    capture_time_ms, is_video_extension, recording_start_ms, refine_capture_times, scan_folder, video_extensions_phrase, MediaInfo, Recording, ScanOptions,
-    VIDEO_EXTENSIONS,
+    capture_time_ms, is_video_extension, recording_start_ms, refine_capture_times, relative_folder, scan_folder, video_extensions_phrase, MediaInfo, Recording,
+    ScanOptions, VIDEO_EXTENSIONS,
 };
 
 const BASE: i64 = 1_763_137_200_000;
@@ -132,6 +132,16 @@ fn the_same_name_in_two_folders_is_two_takes() {
         output.recordings.iter().filter_map(|recording| Path::new(&recording.path).parent().map(|parent| parent.to_string_lossy().to_string())).collect();
     assert_eq!(folders.len(), 2);
     assert_ne!(folders[0], folders[1]);
+}
+
+#[test]
+fn a_takes_folder_is_relative_to_the_scanned_folder() {
+    // Directly in the scanned folder: there is no folder worth repeating.
+    assert_eq!(relative_folder("C:\\rec\\a.mp4", "C:\\rec"), None);
+    assert_eq!(relative_folder("C:\\rec\\Sessions\\b.mp4", "C:\\rec").as_deref(), Some("Sessions"));
+    assert_eq!(relative_folder("C:\\rec\\Sessions\\2026-11-22\\c.mp4", "C:\\rec").as_deref(), Some("Sessions\\2026-11-22"));
+    // Outside the scanned folder there is nothing to name.
+    assert_eq!(relative_folder("D:\\elsewhere\\d.mp4", "C:\\rec"), None);
 }
 
 #[test]

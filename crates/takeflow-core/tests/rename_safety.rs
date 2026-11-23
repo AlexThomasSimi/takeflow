@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use takeflow_core::{
-    apply_rename_plan, load_undo_from, rename_with_plan, save_undo_to, scan_folder, undo_from, NumberingScope, PlanConflict, PlanEntry, PlanOptions,
+    apply_rename_plan, load_undo_from, rename_with_plan, save_undo_to, scan_folder, undo_from, NumberingScope, PlanConflict, PlanEntry, PlanOptions, Recording,
     RenameReport, ScanOptions,
 };
 
@@ -363,6 +363,37 @@ fn renames_a_subfolder_take_where_it_lives() {
     assert_eq!(read(&nested, "b.mp4"), "B");
     assert!(leftovers(root).is_empty());
     assert!(leftovers(&nested).is_empty());
+}
+
+#[test]
+fn refuses_a_source_that_climbs_out_of_the_folder() {
+    let temp = temp_dir();
+    let root = temp.path().join("rec");
+    let outside = temp.path().join("outside");
+    fs::create_dir(&root).expect("mkdir");
+    fs::create_dir(&outside).expect("mkdir");
+    write(&outside, "a.mp4", "OUTSIDE");
+
+    // A plan entry pointing above the scanned folder must not be renamed, however
+    // it got here.
+    let escaping = Recording {
+        path: root.join("..").join("outside").join("a.mp4").to_string_lossy().to_string(),
+        file_name: "a.mp4".to_string(),
+        ext: ".mp4".to_string(),
+        size_bytes: 7,
+        created_at_ms: 1_763_137_200_000,
+        modified_at_ms: 1_763_137_200_000,
+        media: None,
+        probe_error: None,
+        app: None,
+    };
+    let options = PlanOptions { template: "{n}", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None };
+
+    let outcome = rename_with_plan(&root, &[escaping], &options, true);
+
+    assert!(outcome.is_err());
+    assert_eq!(read(&outside, "a.mp4"), "OUTSIDE");
+    assert!(names(&root).is_empty(), "nothing may be moved into the scanned folder");
 }
 
 #[test]

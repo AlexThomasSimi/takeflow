@@ -194,7 +194,8 @@ pub fn build_plan(recordings: &[Recording], options: &PreviewOptions<'_>) -> Ren
             let to = format!("{}{}", base, recording.ext);
             // A target name only has to be free in the take's own folder.
             let directory = Path::new(&recording.path).parent().map(Path::to_path_buf).unwrap_or_default();
-            let target_key = (directory, to.to_lowercase());
+            let target_name = to.to_lowercase();
+            let target_key = (directory, target_name.clone());
             let current_key = recording.file_name.to_lowercase();
 
             let mut conflict = PlanConflict::None;
@@ -205,7 +206,7 @@ pub fn build_plan(recordings: &[Recording], options: &PreviewOptions<'_>) -> Ren
             } else if let Some(other) = used_targets.get(&target_key) {
                 conflict = PlanConflict::Duplicate;
                 detail = Some(format!("Same target name as {}", other));
-            } else if target_key.1 != current_key && existing.contains(&target_key) {
+            } else if target_name != current_key && existing.contains(&target_key) {
                 conflict = PlanConflict::Exists;
                 detail = Some("A file with this name already exists".to_string());
             } else if base.is_empty() {

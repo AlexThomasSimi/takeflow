@@ -1,17 +1,21 @@
 use crate::model::{Recording, Session};
 
-/// Stable ordering: Date Created (with exact time), then file name.
-pub fn sort_recordings(recordings: &[Recording]) -> Vec<Recording> {
-    let mut ordered = recordings.to_vec();
-    ordered.sort_by(|a, b| {
+/// Stable ordering: Date Created (with exact time), then file name, then path —
+/// subfolders can hold takes with the same name, and the path keeps the order,
+/// and so the numbering, stable from one scan to the next.
+pub(crate) fn sort_in_place(recordings: &mut [Recording]) {
+    recordings.sort_by(|a, b| {
         a.created_at_ms
             .cmp(&b.created_at_ms)
             .then_with(|| a.file_name.to_lowercase().cmp(&b.file_name.to_lowercase()))
             .then_with(|| a.file_name.cmp(&b.file_name))
-            // Subfolders can hold takes with the same name; the path keeps
-            // numbering stable from one scan to the next.
             .then_with(|| a.path.cmp(&b.path))
     });
+}
+
+pub fn sort_recordings(recordings: &[Recording]) -> Vec<Recording> {
+    let mut ordered = recordings.to_vec();
+    sort_in_place(&mut ordered);
     ordered
 }
 

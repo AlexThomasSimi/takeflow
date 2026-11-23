@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::{Component, Path, PathBuf};
 
 use crate::model::{NumberingScope, PlanConflict, Recording, RenamePlan, RenameReport};
 use crate::naming::{build_plan, PreviewOptions};
@@ -15,15 +15,10 @@ pub struct PlanOptions<'a> {
 /// The scanned folder plus every folder a take lives in, so existing names are
 /// read once per folder instead of once per take.
 fn take_directories(folder: &Path, recordings: &[Recording]) -> BTreeSet<PathBuf> {
-    let mut directories = BTreeSet::from([folder.to_path_buf()]);
-    for recording in recordings {
-        if let Some(directory) = Path::new(&recording.path).parent() {
-            if directory.starts_with(folder) {
-                directories.insert(directory.to_path_buf());
-            }
-        }
-    }
-    directories
+    std::iter::once(folder.to_path_buf())
+        .chain(recordings.iter().filter_map(|recording| Path::new(&recording.path).parent()).map(Path::to_path_buf))
+        .filter(|directory| directory.starts_with(folder))
+        .collect()
 }
 
 pub fn preview_plan(folder: &Path, recordings: &[Recording], options: &PlanOptions<'_>) -> Result<RenamePlan, String> {
@@ -41,7 +36,7 @@ pub fn preview_plan(folder: &Path, recordings: &[Recording], options: &PlanOptio
         existing_names.insert(directory, names);
     }
 
-    let only: Option<std::collections::HashSet<String>> = options.only_paths.as_ref().map(|paths| paths.iter().cloned().collect());
+    let only: Option<HashSet<String>> = options.only_paths.as_ref().map(|paths| paths.iter().cloned().collect());
 
     let mut plan = build_plan(
         recordings,
@@ -68,10 +63,11 @@ pub fn rename_with_plan(folder: &Path, recordings: &[Recording], options: &PlanO
     }
 
     // Re-verify every source still resolves inside the scanned folder — in it, or
-    // in a subfolder of it — before touching it.
+    // in a subfolder — before touching it. The paths came from the scan, so this
+    // is lexical; `..` is refused so a plan cannot climb out of the folder.
     for entry in &plan.entries {
         let path = Path::new(&entry.path);
-        let inside = path.parent().is_some_and(|directory| directory.starts_with(folder));
+        let inside = path.strip_prefix(folder).is_ok_and(|relative| !relative.components().any(|component| component == Component::ParentDir));
         let same_name = path.file_name().map(|name| name.to_string_lossy().to_string()).as_deref() == Some(entry.from.as_str());
         if !inside || !same_name {
             return Err("Rename plan does not match the selected folder.".to_string());
