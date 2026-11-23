@@ -384,7 +384,7 @@ fn tool_definitions() -> Vec<Value> {
             "name": "takeflow_scan",
             "title": "Scan recordings",
             "description": format!(
-                "List video files ({}) in the recording folder and its subfolders, {}, plus the detected game or app of every take. Read-only.",
+                "List video files ({}) in the recording folder and its subfolders, grouped into {}, plus the detected game or app of every take. Read-only.",
                 video_extensions_phrase(),
                 SESSION_GROUPING
             ),

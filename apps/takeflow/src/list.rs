@@ -163,7 +163,10 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
         } else {
             (
                 "Start with your OBS folder".to_string(),
-                "Takeflow scans video files, reads their metadata with ffprobe and groups takes into sessions by the time between them. Your files stay exactly as they are.".to_string(),
+                format!(
+                    "Takeflow scans video files, reads their metadata with ffprobe and groups takes into {}. Your files stay exactly as they are.",
+                    takeflow_core::SESSION_GROUPING
+                ),
             )
         };
         empty(ui, &title, &body, Some(if has_folder { "Choose a different folder" } else { "Choose recording folder" }), library);
