@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use takeflow_core::{
-    apply_rename_plan, load_undo_from, rename_with_plan, save_undo_to, scan_folder, undo_from, NumberingScope, PlanConflict, PlanEntry, PlanOptions, Recording,
-    RenameReport, ScanOptions,
+    apply_rename_plan, load_undo_from, rename_ready_entries, rename_with_plan, save_undo_to, scan_folder, undo_from, NumberingScope, PlanConflict, PlanEntry,
+    PlanOptions, Recording, RenamePlan, RenameReport, ScanOptions,
 };
 
 fn temp_dir() -> tempfile::TempDir {
@@ -28,6 +28,19 @@ fn video_entry(dir: &Path, from: &str, to: &str) -> PlanEntry {
 
 fn write(dir: &Path, name: &str, content: &str) {
     fs::write(dir.join(name), content).expect("write fixture");
+}
+
+/// A plan as the preview dialog holds it: built once, then applied as-is.
+fn plan_for(dir: &Path, entries: Vec<PlanEntry>) -> RenamePlan {
+    let conflicts = entries.iter().filter(|entry| matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid)).count();
+    RenamePlan {
+        folder: Some(dir.to_string_lossy().to_string()),
+        template: "{n}".to_string(),
+        numbering: NumberingScope::Global,
+        entries,
+        conflicts,
+        generated_at_ms: 0,
+    }
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -390,6 +403,91 @@ fn refuses_a_source_that_climbs_out_of_the_folder() {
     let options = PlanOptions { template: "{n}", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None };
 
     let outcome = rename_with_plan(&root, &[escaping], &options, true);
+
+    assert!(outcome.is_err());
+    assert_eq!(read(&outside, "a.mp4"), "OUTSIDE");
+    assert!(names(&root).is_empty(), "nothing may be moved into the scanned folder");
+}
+
+#[test]
+fn a_previewed_plan_renames_its_free_entries_and_leaves_conflicts_alone() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "b.mp4", "B");
+    write(dir, "taken.mp4", "TAKEN");
+
+    let plan = plan_for(dir, vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4"), video_entry(dir, "b.mp4", "2 - 60fps.mp4")]);
+    let report = rename_ready_entries(dir, &plan, true).expect("rename the ready one");
+
+    assert_eq!(report.renamed.len(), 1);
+    assert_eq!(report.renamed[0].from, "b.mp4");
+    assert_eq!(report.unchanged, 1);
+    assert!(report.failed.is_empty());
+    // The take that would have overwritten a name keeps the one it has.
+    assert_eq!(names(dir), vec!["2 - 60fps.mp4", "a.mp4", "taken.mp4"]);
+    assert_eq!(read(dir, "a.mp4"), "A");
+    assert_eq!(read(dir, "taken.mp4"), "TAKEN");
+    assert!(leftovers(dir).is_empty());
+}
+
+#[test]
+fn a_previewed_plan_with_nothing_ready_moves_nothing() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "taken.mp4", "TAKEN");
+
+    let plan = plan_for(
+        dir,
+        vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4"), entry(dir, "taken.mp4", "taken.mp4", PlanConflict::Unchanged, ".mp4")],
+    );
+    let outcome = rename_ready_entries(dir, &plan, true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("Nothing to rename"));
+    assert_eq!(names(dir), vec!["a.mp4", "taken.mp4"]);
+    assert!(leftovers(dir).is_empty());
+}
+
+#[test]
+fn a_previewed_plan_for_another_folder_is_refused() {
+    let temp = temp_dir();
+    let root = temp.path().join("rec");
+    let other = temp.path().join("other");
+    fs::create_dir(&root).expect("mkdir");
+    fs::create_dir(&other).expect("mkdir");
+    write(&root, "a.mp4", "A");
+
+    let plan = plan_for(&other, vec![video_entry(&root, "a.mp4", "1 - 60fps.mp4")]);
+    let outcome = rename_ready_entries(&root, &plan, true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("does not match the selected folder"));
+    assert_eq!(names(&root), vec!["a.mp4"]);
+}
+
+#[test]
+fn a_ready_entry_that_climbs_out_of_the_folder_is_refused() {
+    let temp = temp_dir();
+    let root = temp.path().join("rec");
+    let outside = temp.path().join("outside");
+    fs::create_dir(&root).expect("mkdir");
+    fs::create_dir(&outside).expect("mkdir");
+    write(&outside, "a.mp4", "OUTSIDE");
+
+    let escaping = PlanEntry {
+        path: root.join("..").join("outside").join("a.mp4").to_string_lossy().to_string(),
+        from: "a.mp4".to_string(),
+        to: "renamed.mp4".to_string(),
+        ext: ".mp4".to_string(),
+        conflict: PlanConflict::None,
+        detail: None,
+        session_index: 0,
+    };
+    let plan = plan_for(&root, vec![escaping]);
+
+    let outcome = rename_ready_entries(&root, &plan, true);
 
     assert!(outcome.is_err());
     assert_eq!(read(&outside, "a.mp4"), "OUTSIDE");

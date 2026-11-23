@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 
 use takeflow_core::{
     diagnostics_text, effective_template, group_by_app, group_into_sessions, load_settings, load_undo_from, preset_for, preview_plan, probe_status,
-    read_library, rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict,
-    PlanOptions, ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
+    read_library, rename_ready_entries, rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, AppGroup, Diagnostics,
+    NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch,
+    UndoRecord,
 };
 
 enum ScanMessage {
@@ -69,8 +70,10 @@ impl RenameFlow {
         self.plan.as_ref().map(|plan| plan.entries.iter().filter(|entry| entry.conflict == PlanConflict::None && entry.to != entry.from).count()).unwrap_or(0)
     }
 
-    pub fn blocked(&self) -> bool {
-        self.error.is_some() || self.conflicts() > 0
+    /// A plan that could not be built at all, which is the only thing the dialog
+    /// cannot work around. Conflicts are the user's to review, not a dead end.
+    pub fn broken(&self) -> bool {
+        self.error.is_some()
     }
 }
 
@@ -559,16 +562,17 @@ impl Library {
         let Some(flow) = self.rename.as_ref() else {
             return;
         };
-        if flow.running || flow.report.is_some() || flow.blocked() || flow.actionable() == 0 {
+        if flow.running || flow.report.is_some() || flow.broken() || flow.actionable() == 0 {
             return;
         }
         let Some(folder) = self.folder.clone() else {
             return;
         };
-        let only_paths = match flow.scope {
-            RenameScope::Selected => Some(self.selected.iter().cloned().collect::<Vec<_>>()),
-            RenameScope::All => None,
-        };
+        let scope = flow.scope;
+        // With conflicts in the plan, the dialog is applied exactly as reviewed:
+        // the takes whose names are free move, the rest keep the names they have.
+        let ready_plan = flow.plan.clone().filter(|plan| plan.conflicts > 0);
+        let selection: Vec<String> = self.selected.iter().cloned().collect();
 
         self.commit_template();
         let records = self.recordings.clone();
@@ -582,8 +586,18 @@ impl Library {
         let (sender, receiver) = channel();
         self.rename_rx = Some(receiver);
         std::thread::spawn(move || {
-            let options = PlanOptions { template: &template, numbering, gap_minutes: gap, only_paths };
-            let _ = sender.send(rename_with_plan(Path::new(&folder), &records, &options, true));
+            let outcome = match ready_plan {
+                Some(plan) => rename_ready_entries(Path::new(&folder), &plan, true).map(|report| (plan, report)),
+                None => {
+                    let only_paths = match scope {
+                        RenameScope::Selected => Some(selection),
+                        RenameScope::All => None,
+                    };
+                    let options = PlanOptions { template: &template, numbering, gap_minutes: gap, only_paths };
+                    rename_with_plan(Path::new(&folder), &records, &options, true)
+                }
+            };
+            let _ = sender.send(outcome);
         });
     }
 

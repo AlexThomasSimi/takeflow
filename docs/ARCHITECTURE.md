@@ -47,10 +47,15 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
 5. **Plan** (`plan.rs`) pairs every clip with its target name and detects
    conflicts up front: target already exists, two clips mapping to the same
    target, an empty rendered name, or a name that is invalid on Windows.
-6. **Rename** (`rename.rs`) refuses to start unless the plan is complete and
-   clean, checks that every source still exists, and applies the renames. A
-   failure part-way through leaves a report the caller can use; no silent
-   partial success is reported as success.
+6. **Rename** (`rename.rs`) applies a confirmed plan, checks that every source
+   still exists, and moves files through temporary names. Two entry points use
+   it. `rename_with_plan` refuses the whole folder while any conflict exists,
+   and is what `takeflow-mcp` calls. `rename_ready_entries` applies an
+   already-previewed plan as the dialog showed it: entries with a conflict are
+   left under their current names and are never applied, so a take that stays
+   put cannot shift the numbering of the ones that move. A failure part-way
+   through leaves a report the caller can use; no silent partial success is
+   reported as success.
 7. **Undo** (`undo.rs`) records the pairs a rename actually moved and can put
    those names back. It keeps the same preflight: every renamed file must still
    be there and no original name may have been taken again, or nothing moves.

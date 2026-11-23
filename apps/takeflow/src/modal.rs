@@ -7,7 +7,7 @@
 //! and the conflict rules stay where their tests are.
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Rect, RichText, Sense, Shadow, Stroke, Ui};
-use takeflow_core::{PlanConflict, RenameReport};
+use takeflow_core::{PlanConflict, PlanEntry, RenameReport};
 
 use crate::state::{Library, RenameScope};
 use crate::theme;
@@ -24,6 +24,8 @@ struct Row {
     from: String,
     to: String,
     conflict: bool,
+    /// Why this take cannot move, shown under the names in the conflict review.
+    reason: Option<String>,
 }
 
 struct View {
@@ -117,7 +119,7 @@ fn undo_view(library: &Library) -> View {
     let count = record.pairs.len();
     let folder = std::path::Path::new(&record.folder).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
 
-    let rows = record.pairs.iter().take(5).map(|pair| Row { from: pair.to.clone(), to: pair.from.clone(), conflict: false }).collect();
+    let rows = record.pairs.iter().take(5).map(|pair| Row { from: pair.to.clone(), to: pair.from.clone(), conflict: false, reason: None }).collect();
     let more = if count > 5 { Some(format!("and {} more…", count - 5)) } else { None };
 
     View {
@@ -193,7 +195,9 @@ fn render(ui: &mut Ui, view: &View) -> Action {
 }
 
 fn entry_row(ui: &mut Ui, width: f32, row: &Row) {
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
+    // A reviewed conflict carries its reason on a second line, which is what the
+    // dialog was missing when it only said "blocked".
+    let (rect, _) = ui.allocate_exact_size(vec2(width, if row.reason.is_some() { 34.0 } else { 20.0 }), Sense::hover());
     let painter = ui.painter().with_clip_rect(rect);
 
     let arrow = "→";
@@ -203,10 +207,16 @@ fn entry_row(ui: &mut Ui, width: f32, row: &Row) {
     let color = if row.conflict { theme::WARN } else { theme::INK };
     let from = theme::single_line(&painter, &row.from, FontId::monospace(10.5), color, half);
     let to = theme::single_line(&painter, &row.to, FontId::monospace(10.5), color, half);
+    let top = if row.reason.is_some() { rect.top() + 3.0 } else { rect.center().y - from.size().y / 2.0 };
 
-    painter.galley(pos2(rect.left(), rect.center().y - from.size().y / 2.0), from, color);
-    theme::tracked(&painter, pos2(rect.left() + half + 8.0, rect.center().y - 7.0), arrow, FontId::proportional(10.5), theme::FAINT, 0.0);
-    painter.galley(pos2(rect.left() + half + 8.0 + arrow_width + 12.0, rect.center().y - to.size().y / 2.0), to, color);
+    painter.galley(pos2(rect.left(), top), from.clone(), color);
+    theme::tracked(&painter, pos2(rect.left() + half + 8.0, top + 2.0), arrow, FontId::proportional(10.5), theme::FAINT, 0.0);
+    painter.galley(pos2(rect.left() + half + 8.0 + arrow_width + 12.0, top), to, color);
+
+    if let Some(reason) = row.reason.as_ref() {
+        let reason = theme::single_line(&painter, reason, FontId::proportional(10.0), theme::FAINT, width);
+        painter.galley(pos2(rect.left(), top + from.size().y + 3.0), reason, theme::FAINT);
+    }
 }
 
 fn view(library: &Library) -> View {
@@ -239,11 +249,15 @@ fn view(library: &Library) -> View {
     let conflicts = flow.conflicts();
     let actionable = flow.actionable();
     let entries = flow.plan.as_ref().map(|plan| plan.entries.clone()).unwrap_or_default();
-    let blocked = conflicts > 0;
+    // The review puts what cannot move first, with the reason, so the blocked
+    // takes are named instead of only counted.
+    let blocked_entries: Vec<&PlanEntry> =
+        entries.iter().filter(|entry| matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid)).collect();
+    let blocked = !blocked_entries.is_empty();
     let nothing = !blocked && !entries.is_empty() && actionable == 0;
 
     let title = if blocked {
-        format!("{conflicts} filename conflict{}", if conflicts == 1 { "" } else { "s" })
+        format!("{conflicts} name{} already taken", if conflicts == 1 { "" } else { "s" })
     } else if nothing {
         "Nothing to rename".to_string()
     } else {
@@ -251,20 +265,44 @@ fn view(library: &Library) -> View {
     };
 
     let banner = if blocked {
-        let first = entries.iter().find(|entry| matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid));
-        let detail = first.and_then(|entry| entry.detail.clone()).unwrap_or_else(|| "Two files would end up with the same name.".to_string());
-        Some(("Blocked until names are unique".to_string(), detail, theme::WARN))
+        let headline = if conflicts == 1 { "1 take keeps the name it has".to_string() } else { format!("{conflicts} takes keep the names they have") };
+        let detail = if actionable > 0 {
+            format!("Takeflow will not overwrite a file, so the takes below stay put. The other {actionable} still move to the names shown here.")
+        } else {
+            "No take has a free name yet. Change the template, or free one of the names below, and open the preview again.".to_string()
+        };
+        Some((headline, detail, theme::WARN))
     } else if nothing {
         Some(("These files already match this template".to_string(), "Change the name template or select different takes.".to_string(), theme::MUTED))
     } else {
         None
     };
 
-    let rows =
-        entries.iter().take(5).map(|entry| Row { from: entry.from.clone(), to: entry.to.clone(), conflict: entry.conflict != PlanConflict::None }).collect();
-    let more = if entries.len() > 5 { Some(format!("and {} more…", entries.len() - 5)) } else { None };
+    let rows: Vec<Row> = if blocked {
+        blocked_entries
+            .iter()
+            .take(6)
+            .map(|entry| Row { from: entry.from.clone(), to: entry.to.clone(), conflict: true, reason: entry.detail.clone() })
+            .collect()
+    } else {
+        entries
+            .iter()
+            .take(5)
+            .map(|entry| Row { from: entry.from.clone(), to: entry.to.clone(), conflict: entry.conflict != PlanConflict::None, reason: None })
+            .collect()
+    };
+    let listed = if blocked { blocked_entries.len() } else { entries.len() };
+    let more = if listed > rows.len() { Some(format!("and {} more…", listed - rows.len())) } else { None };
 
-    let confirm_label = if flow.running { "Renaming…".to_string() } else { format!("Rename {actionable} file{}", if actionable == 1 { "" } else { "s" }) };
+    let confirm_label = if flow.running {
+        "Renaming…".to_string()
+    } else if !blocked {
+        format!("Rename {actionable} file{}", if actionable == 1 { "" } else { "s" })
+    } else if actionable == 0 {
+        "Nothing to rename".to_string()
+    } else {
+        format!("Rename the {actionable} ready")
+    };
 
     View {
         title,
@@ -272,7 +310,7 @@ fn view(library: &Library) -> View {
         banner,
         rows,
         more,
-        confirm: (confirm_label, !flow.running && !blocked && actionable > 0),
+        confirm: (confirm_label, !flow.running && actionable > 0),
         cancel: Some(("Cancel".to_string(), !flow.running)),
         note: safety.to_string(),
         finished: false,
@@ -292,7 +330,7 @@ fn result_view(report: &RenameReport) -> View {
         title: format!("{} renamed · {failed} failed", report.renamed.len()),
         sub: format!("Finished in {} ms · original names are preserved for anything that failed.", report.duration_ms),
         banner: Some(banner),
-        rows: report.failed.iter().map(|failure| Row { from: failure.file_name.clone(), to: failure.error.clone(), conflict: true }).collect(),
+        rows: report.failed.iter().map(|failure| Row { from: failure.file_name.clone(), to: failure.error.clone(), conflict: true, reason: None }).collect(),
         more: None,
         confirm: ("Done".to_string(), true),
         cancel: None,

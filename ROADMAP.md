@@ -17,13 +17,16 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 * Custom titlebar drawn in Rust, with real glass: aurora and blur shaders in the window and the
   platform acrylic behind it, plus resize, maximize and minimize.
 * `takeflow-mcp`: scan, plan and rename over stdio for agent workflows.
+* Conflict review in the preview dialog: every take whose new name is taken is
+  listed with the reason and left alone, while the free ones are renamed.
 * Windows portable build, release and test builds.
 
 ## Next
 
 * Session titles from a sidecar or a marker in the recording, where OBS wrote
   one.
-* A conflict review step that shows both files before you choose.
+* Per-take choices in the conflict review: rename just this one, or point it at
+  a different name.
 
 ## Later, if it earns its place
 

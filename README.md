@@ -29,15 +29,16 @@ _One folder, six OBS takes, grouped into two sessions — with the names it prop
 | | | |
 | --- | --- | --- |
 | **🔍 Knows what it is looking at** | **✍️ Names you can search** | **🛡️ Refuses to guess** |
-| Clips are grouped by when they were captured, not by filename, so a rename never splits one recording run into two. | A deterministic template turns `Replay 2026-11-18 20-14-07.mkv` into `2026-11-18 - 1 - 1.mkv`, previewed before anything moves. | A rename runs only when the plan is complete and conflict-free. A missing file or duplicate target aborts with the folder untouched. |
+| Clips are grouped by when they were captured, not by filename, so a rename never splits one recording run into two. | A deterministic template turns `Replay 2026-11-18 20-14-07.mkv` into `2026-11-18 - 1 - 1.mkv`, previewed before anything moves. | A rename never overwrites. Takes whose new name is already taken keep the name they have while the rest move. A missing source aborts before the first file is touched. |
 
 ## Nothing moves until you approve it
 
 ![The rename preview dialog listing the takes and their new names, with a Cancel button and a Rename button](docs/images/rename-preview.jpg)
 
 Every target is planned first: the dialog lists the new names and says how many more follow.
-Conflicts are detected up front, sources are re-checked before the first file moves, and renames go
-through temporary names so nothing is overwritten. Only names change — video contents are never
+A taken name is reviewed the same way: the dialog names each take that cannot move next to the
+file already holding its target, and offers to rename only the rest. Sources are re-checked before
+the first file moves, and renames go through temporary names so nothing is overwritten. Only names change — video contents are never
 edited, moved or deleted.
 
 Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{duration}`,

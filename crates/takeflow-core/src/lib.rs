@@ -15,7 +15,7 @@ pub use diagnostics::{diagnostics_text, Diagnostics};
 pub use ffprobe::{find_ffprobe, probe_media, probe_status, resolve_ffprobe};
 pub use model::*;
 pub use naming::{build_plan, render_template, sanitize_base_name, PreviewOptions, TemplateContext};
-pub use plan::{preview_plan, rename_with_plan, PlanOptions};
+pub use plan::{preview_plan, rename_ready_entries, rename_with_plan, PlanOptions};
 pub use rename::apply_rename_plan;
 pub use scan::{capture_time_ms, probe_recordings, read_library, recording_start_ms, refine_capture_times, relative_folder, scan_folder, ScanOptions};
 pub use sessions::{group_into_sessions, sort_recordings, SESSION_GROUPING};
