@@ -1,4 +1,4 @@
-use takeflow_core::{group_into_sessions, sort_recordings, Recording};
+use takeflow_core::{capture_time_ms, group_into_sessions, sort_recordings, Recording};
 
 const BASE: i64 = 1_763_137_200_000;
 const MINUTE: i64 = 60_000;
@@ -107,4 +107,30 @@ fn sessions_contain_every_recording_exactly_once() {
     let sessions = group_into_sessions(&input, 15);
     let collected: usize = sessions.iter().map(|session| session.recordings.len()).sum();
     assert_eq!(collected, input.len());
+}
+
+#[test]
+fn copying_a_folder_does_not_reorder_its_takes() {
+    // Three takes twenty minutes apart, copied an hour later: every file gets one
+    // copy-time creation stamp, and only the surviving modification time says
+    // when it was actually recorded.
+    const COPY_TIME: i64 = BASE + 600 * MINUTE;
+    let takes = [("a.mp4", 2.0), ("b.mp4", 22.0), ("c.mp4", 42.0)];
+    let recordings: Vec<Recording> = takes
+        .iter()
+        .map(|(name, end)| {
+            let end_ms = BASE + (*end * MINUTE as f64).round() as i64;
+            Recording { created_at_ms: capture_time_ms(COPY_TIME, end_ms), modified_at_ms: end_ms, ..recording(name, 0.0) }
+        })
+        .collect();
+
+    let sessions = group_into_sessions(&recordings, 15);
+    assert_eq!(sessions.len(), 3);
+    let order: Vec<String> = sessions.iter().flat_map(names).collect();
+    assert_eq!(order, vec!["a.mp4", "b.mp4", "c.mp4"]);
+
+    // The same files ordered by the copy stamp alone would collapse into one
+    // session sorted by name, which is the bug this guards.
+    let by_copy_time: Vec<Recording> = takes.iter().map(|(name, _)| Recording { created_at_ms: COPY_TIME, ..recording(name, 0.0) }).collect();
+    assert_eq!(group_into_sessions(&by_copy_time, 15).len(), 1);
 }

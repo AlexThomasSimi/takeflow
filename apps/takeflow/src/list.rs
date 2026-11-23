@@ -154,16 +154,19 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
         let has_folder = library.folder.is_some();
         let (title, body) = if has_folder {
             (
-                "No recordings here yet",
-                "Takeflow looks for .mp4, .mkv, .mov, .avi, .webm and .m4v files in this folder. Record a take, hit Rescan, and it will appear here grouped by session.",
+                "No recordings here yet".to_string(),
+                format!(
+                    "Takeflow looks for {} files in this folder. Record a take, hit Rescan, and it will appear here grouped by session.",
+                    takeflow_core::video_extensions_phrase()
+                ),
             )
         } else {
             (
-                "Start with your OBS folder",
-                "Takeflow scans video files, reads their metadata with ffprobe and groups takes into sessions by the time between them. Your files stay exactly as they are.",
+                "Start with your OBS folder".to_string(),
+                "Takeflow scans video files, reads their metadata with ffprobe and groups takes into sessions by the time between them. Your files stay exactly as they are.".to_string(),
             )
         };
-        empty(ui, title, body, Some(if has_folder { "Choose a different folder" } else { "Choose recording folder" }), library);
+        empty(ui, &title, &body, Some(if has_folder { "Choose a different folder" } else { "Choose recording folder" }), library);
         return;
     }
 

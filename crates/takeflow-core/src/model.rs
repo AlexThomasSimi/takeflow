@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-pub const VIDEO_EXTENSIONS: [&str; 6] = [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"];
+pub const VIDEO_EXTENSIONS: [&str; 11] = [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".flv", ".wmv", ".mpg", ".mts"];
 
 pub const GAP_CHOICES: [u32; 7] = [5, 10, 15, 30, 45, 60, 120];
 
@@ -11,6 +11,19 @@ pub const DEFAULT_TEMPLATE: &str = "{n} - {fps}fps";
 pub fn is_video_extension(ext: &str) -> bool {
     let lower = ext.to_ascii_lowercase();
     VIDEO_EXTENSIONS.contains(&lower.as_str())
+}
+
+/// The supported extensions as one readable sentence, so the window does not
+/// keep a second copy of the list that drifts from what the scan accepts.
+pub fn video_extensions_phrase() -> String {
+    let mut phrase = String::new();
+    for (index, extension) in VIDEO_EXTENSIONS.iter().enumerate() {
+        if index > 0 {
+            phrase.push_str(if index + 1 == VIDEO_EXTENSIONS.len() { " and " } else { ", " });
+        }
+        phrase.push_str(extension);
+    }
+    phrase
 }
 
 pub fn is_gap_minutes(value: u32) -> bool {

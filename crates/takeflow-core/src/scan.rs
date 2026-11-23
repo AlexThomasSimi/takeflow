@@ -23,6 +23,22 @@ fn timestamp_ms(time: SystemTime) -> i64 {
     time.duration_since(UNIX_EPOCH).map(|duration| duration.as_millis() as i64).unwrap_or(0)
 }
 
+/// When a recording was captured, in milliseconds since the Unix epoch.
+///
+/// Copying or downloading a file keeps its content but gives it a fresh creation
+/// time, so a folder that was moved here would otherwise be ordered by when it
+/// landed rather than when it was recorded. The earlier of the two stamps is the
+/// one that still belongs to the recording; a file written normally has a
+/// creation time no later than its modification time, so it is unaffected.
+pub fn capture_time_ms(created_ms: i64, modified_ms: i64) -> i64 {
+    match (created_ms, modified_ms) {
+        (created, modified) if created > 0 && modified > 0 => created.min(modified),
+        (created, _) if created > 0 => created,
+        (_, modified) if modified > 0 => modified,
+        _ => 0,
+    }
+}
+
 /// Lists video files in a folder (top level only). Files are read, never written.
 pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutput, String> {
     let entries = std::fs::read_dir(folder).map_err(|error| format!("could not read {}: {error}", folder.display()))?;
@@ -52,14 +68,7 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
         };
 
         let modified = timestamp_ms(metadata.modified().unwrap_or(UNIX_EPOCH));
-        let created = {
-            let created = metadata.created().map(timestamp_ms).unwrap_or(0);
-            if created > 0 {
-                created
-            } else {
-                modified
-            }
-        };
+        let created = capture_time_ms(metadata.created().map(timestamp_ms).unwrap_or(0), modified);
 
         recordings.push(Recording {
             path: path.to_string_lossy().to_string(),
