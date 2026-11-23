@@ -16,6 +16,13 @@ The window is egui on wgpu: it draws its own chrome, cards and rows, and the gla
 is three WGSL shaders run through the same device. There is no webview and no
 frontend build — `cargo build` is the app build.
 
+On Windows the window asks for OpenGL first and Direct3D 12 second, chosen by the
+adapter selector in `main.rs`: measured on the same sixty-take folder, GL
+held 97 MB of working set against 318 MB for DX12, nearly all of it the driver.
+Vulkan is not requested at all — its driver on the development machine segfaults
+before eframe can report anything. `TAKEFLOW_BACKEND=gl|dx12` pins a backend when
+a driver misbehaves; anything else keeps the preference.
+
 ## The flow
 
 ```

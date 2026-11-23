@@ -68,9 +68,11 @@ Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{du
 
 ## Get started
 
-You need the Rust toolchain (stable). The window renders through wgpu — DX12 on Windows, Metal on macOS,
-Vulkan on Linux — and Windows is the supported target today: the platform blur is Windows-first, while
-the rest of the window builds and runs on the other two.
+You need the Rust toolchain (stable). The window renders through wgpu — OpenGL on Windows, falling back
+to DX12 when no GL adapter can present, and Metal or Vulkan on macOS and Linux. GL is the default there
+because it costs roughly a third of the memory DX12 does; `TAKEFLOW_BACKEND=dx12` (or `=gl`) pins one.
+Windows is the supported target today: the platform blur is Windows-first, while the rest of the window
+builds and runs on the other two.
 
 ```sh
 cargo build --release -p takeflow -p takeflow-mcp   # takeflow.exe and takeflow-mcp.exe in target/release

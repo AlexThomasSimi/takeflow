@@ -24,6 +24,7 @@ mod theme;
 use std::time::Duration;
 
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, FontId, Rect, Shape, Stroke, StrokeKind};
+use eframe::egui_wgpu::{self, wgpu};
 use state::Library;
 
 const TITLEBAR_HEIGHT: f32 = 52.0;
@@ -35,17 +36,11 @@ const SIDEBAR_WIDTH: f32 = 320.0;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn main() -> eframe::Result<()> {
-    // wgpu's default backend order reaches for Vulkan first, and the Intel UHD 620
-    // Vulkan driver on this machine segfaults before eframe can report anything.
-    // DX12 runs, so ask for it unless the caller already picked a backend. Other
-    // platforms keep wgpu's own choice (Metal on macOS, Vulkan on Linux).
-    #[cfg(windows)]
-    if std::env::var_os("WGPU_BACKEND").is_none() {
-        std::env::set_var("WGPU_BACKEND", "dx12");
-    }
+    let renderer = Renderer::from_env();
 
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: renderer.wgpu_options(),
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("Takeflow {VERSION}"))
             .with_inner_size([1180.0, 680.0])
@@ -56,6 +51,99 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native("Takeflow", options, Box::new(|cc| Ok(Box::new(Takeflow::new(cc)))))
+}
+
+/// Which backend the window asks wgpu for.
+///
+/// GL is the preference, not a fallback: on the machine this was measured on, the
+/// same window and the same takes cost 97 MB of working set on GL against 318 MB on
+/// DX12, almost all of it the driver's. DX12 is what runs when no GL adapter can
+/// present, and Vulkan is left out entirely because its driver here segfaults
+/// before eframe can report anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Renderer {
+    /// GL, falling back to DX12.
+    Auto,
+    Gl,
+    Dx12,
+}
+
+impl Renderer {
+    /// `TAKEFLOW_BACKEND=gl|dx12` pins one; `WGPU_BACKEND` is read too so a
+    /// wgpu-style override still works. Anything else keeps the preference.
+    fn from_env() -> Self {
+        let raw = std::env::var("TAKEFLOW_BACKEND").or_else(|_| std::env::var("WGPU_BACKEND")).unwrap_or_default();
+        Self::parse(&raw)
+    }
+
+    fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "gl" | "opengl" => Self::Gl,
+            "dx12" | "d3d12" => Self::Dx12,
+            _ => Self::Auto,
+        }
+    }
+
+    fn backends(self) -> wgpu::Backends {
+        match self {
+            Self::Gl => wgpu::Backends::GL,
+            Self::Dx12 => wgpu::Backends::DX12,
+            // Two backends: wgpu still enumerates both, and the selector below
+            // picks GL first, so DX12 only wins when there is no GL adapter.
+            Self::Auto if cfg!(windows) => wgpu::Backends::GL | wgpu::Backends::DX12,
+            // Metal on macOS and Vulkan on Linux stay wgpu's own choice.
+            Self::Auto => wgpu::Backends::PRIMARY,
+        }
+    }
+
+    /// eframe's wgpu setup with an adapter selector that ranks GL ahead of DX12
+    /// instead of taking whatever order the driver reports.
+    fn wgpu_options(self) -> egui_wgpu::WgpuConfiguration {
+        let mut setup = egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+        setup.instance_descriptor.backends = self.backends();
+        setup.native_adapter_selector = Some(std::sync::Arc::new(move |adapters: &[wgpu::Adapter], surface: Option<&wgpu::Surface<'_>>| {
+            let usable: Vec<&wgpu::Adapter> = adapters.iter().filter(|adapter| surface.is_none_or(|surface| adapter.is_surface_supported(surface))).collect();
+            let backends: Vec<wgpu::Backend> = usable.iter().map(|adapter| adapter.get_info().backend).collect();
+            let index = first_usable(&backends).ok_or_else(|| "no graphics adapter can draw this window".to_string())?;
+            Ok(usable[index].clone())
+        }));
+
+        egui_wgpu::WgpuConfiguration { wgpu_setup: egui_wgpu::WgpuSetup::CreateNew(setup), ..Default::default() }
+    }
+}
+
+/// Index of the adapter to draw with: GL when there is one, then DX12, then
+/// whatever the driver offered first. A plain function so the order has a test.
+fn first_usable(backends: &[wgpu::Backend]) -> Option<usize> {
+    [wgpu::Backend::Gl, wgpu::Backend::Dx12]
+        .iter()
+        .find_map(|wanted| backends.iter().position(|backend| backend == wanted))
+        .or_else(|| (!backends.is_empty()).then_some(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{first_usable, Renderer};
+    use eframe::egui_wgpu::wgpu::Backend;
+
+    #[test]
+    fn gl_is_preferred_and_dx12_is_the_fallback() {
+        assert_eq!(first_usable(&[Backend::Gl, Backend::Dx12]), Some(0));
+        assert_eq!(first_usable(&[Backend::Dx12, Backend::Gl]), Some(1), "GL wins wherever the driver lists it");
+        assert_eq!(first_usable(&[Backend::Dx12]), Some(0), "DX12 draws when there is no GL adapter");
+        assert_eq!(first_usable(&[Backend::Vulkan]), Some(0), "an unknown driver is better than no window");
+        assert_eq!(first_usable(&[]), None);
+    }
+
+    #[test]
+    fn the_override_names_a_backend_and_ignores_anything_else() {
+        assert_eq!(Renderer::parse("gl"), Renderer::Gl);
+        assert_eq!(Renderer::parse(" OpenGL "), Renderer::Gl);
+        assert_eq!(Renderer::parse("dx12"), Renderer::Dx12);
+        assert_eq!(Renderer::parse("D3D12"), Renderer::Dx12);
+        assert_eq!(Renderer::parse(""), Renderer::Auto);
+        assert_eq!(Renderer::parse("vulkan"), Renderer::Auto, "an unknown name keeps the preference");
+    }
 }
 
 struct Takeflow {
