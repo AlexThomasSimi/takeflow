@@ -161,7 +161,7 @@ pub struct PreviewOptions<'a> {
 
 /**
  * Builds a preview of every rename without touching the filesystem.
- * Numbering runs in Date Created order (globally or restarted per session).
+ * Numbering runs in capture-time order (globally or restarted per session).
  */
 pub fn build_plan(recordings: &[Recording], options: &PreviewOptions<'_>) -> RenamePlan {
     let sessions = group_into_sessions(recordings, options.gap_minutes);

@@ -68,7 +68,7 @@ fn head(ui: &mut Ui, library: &Library) {
 
     let subtitle = match (library.folder.as_deref(), library.view) {
         (Some(folder), LibraryView::Apps) => format!("{} · grouped by game or app", format::folder_label(folder)),
-        (Some(folder), LibraryView::Sessions) => format!("{} · sorted by date created", format::folder_label(folder)),
+        (Some(folder), LibraryView::Sessions) => format!("{} · sorted by capture time", format::folder_label(folder)),
         (None, _) => "Choose a folder to see your takes grouped into sessions".to_string(),
     };
     let subtitle = theme::single_line(painter, &subtitle, FontId::proportional(11.5), theme::MUTED, width * 0.6);
@@ -287,7 +287,7 @@ fn group_card(
         // Column head.
         let (head, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
         let painter = ui.painter();
-        for (index, label) in ["", "ORIGINAL FILE", "DATE CREATED", "VIDEO", "LENGTH", "NEW NAME"].iter().enumerate() {
+        for (index, label) in ["", "ORIGINAL FILE", "CAPTURED", "VIDEO", "LENGTH", "NEW NAME"].iter().enumerate() {
             theme::tracked(painter, pos2(head.left() + columns.x[index], head.top() + 2.0), label, FontId::proportional(9.0), theme::FAINT, 0.55);
         }
 
@@ -326,8 +326,8 @@ fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &
     let sub = theme::single_line(painter, &format::row_note(recording, folder), FontId::proportional(10.0), theme::FAINT, columns.w[1]);
     painter.galley(pos2(left + columns.x[1], stack_top + name.size().y + 1.0), sub, theme::FAINT);
 
-    let date = theme::single_line(painter, &format::format_created(recording.created_at_ms), FontId::proportional(11.0), theme::MUTED, columns.w[2]);
-    painter.galley(pos2(left + columns.x[2], row.center().y - date.size().y / 2.0), date, theme::MUTED);
+    let captured = theme::single_line(painter, &format::format_captured(recording.created_at_ms), FontId::proportional(11.0), theme::MUTED, columns.w[2]);
+    painter.galley(pos2(left + columns.x[2], row.center().y - captured.size().y / 2.0), captured, theme::MUTED);
 
     let video = theme::single_line(painter, &format::media_summary(recording), FontId::proportional(11.0), theme::MUTED, columns.w[3]);
     painter.galley(pos2(left + columns.x[3], stack_top - 2.0), video.clone(), theme::MUTED);

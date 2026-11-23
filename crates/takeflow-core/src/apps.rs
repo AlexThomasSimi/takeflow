@@ -176,7 +176,7 @@ pub struct AppGroup {
     /// Display name, taken from the first take that named the app.
     pub name: String,
     pub key: String,
-    /// Sorted by Date Created, like a session.
+    /// Sorted by capture time, like a session.
     pub recordings: Vec<Recording>,
     pub size_bytes: u64,
     pub duration_sec: f64,

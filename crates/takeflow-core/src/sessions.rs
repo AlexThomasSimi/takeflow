@@ -1,6 +1,6 @@
 use crate::model::{Recording, Session};
 
-/// Stable ordering: Date Created (with exact time), then file name, then path —
+/// Stable ordering: capture time (with exact time), then file name, then path —
 /// subfolders can hold takes with the same name, and the path keeps the order,
 /// and so the numbering, stable from one scan to the next.
 pub(crate) fn sort_in_place(recordings: &mut [Recording]) {
@@ -20,7 +20,7 @@ pub fn sort_recordings(recordings: &[Recording]) -> Vec<Recording> {
 }
 
 /// Groups recordings into sessions. A new session starts whenever the gap between
-/// two consecutive recordings (by Date Created) is larger than the configured gap.
+/// two consecutive recordings (by capture time) is larger than the configured gap.
 pub fn group_into_sessions(recordings: &[Recording], gap_minutes: u32) -> Vec<Session> {
     let ordered = sort_recordings(recordings);
     let gap_ms = i64::from(gap_minutes) * 60_000;
