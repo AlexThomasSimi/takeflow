@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    diagnostics_text, effective_template, group_by_app, group_into_sessions, load_settings, load_undo_from, preset_for, preview_plan, probe_status,
-    read_library, rename_ready_entries, rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename, undo_path, AppGroup, Diagnostics,
-    NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch,
-    UndoRecord,
+    diagnostics_text, effective_template, group_by_app, group_into_sessions, journal_path, load_journal_from, load_settings, load_undo_from, preset_for,
+    preview_plan, probe_status, read_library, recover_from, rename_ready_entries, rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename,
+    undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress,
+    ScanResult, Session, Settings, SettingsPatch, UndoRecord,
 };
 
 enum ScanMessage {
@@ -114,6 +114,10 @@ pub struct Library {
     pub undo: Option<UndoRecord>,
     /// The "Undo the last rename?" card is open.
     pub undo_confirm: bool,
+    /// A rename whose journal says it never finished, if one is on disk.
+    pub recovery: Option<RenameJournal>,
+    /// The "Restore the names an interrupted rename was moving?" card is open.
+    pub recover_confirm: bool,
 
     scan: Option<Receiver<ScanMessage>>,
     rename_rx: Option<Receiver<Result<(RenamePlan, RenameReport), String>>>,
@@ -153,6 +157,8 @@ impl Library {
             mcp_snippet: None,
             undo: load_undo_from(&undo_path()),
             undo_confirm: false,
+            recovery: load_journal_from(&journal_path()),
+            recover_confirm: false,
             scan: None,
             rename_rx: None,
             sessions_dirty: true,
@@ -297,6 +303,7 @@ impl Library {
                     }
                 }
                 self.undo = load_undo_from(&undo_path());
+                self.recovery = load_journal_from(&journal_path());
                 self.start_scan();
                 true
             }
@@ -642,6 +649,52 @@ impl Library {
             }
             Err(error) => {
                 self.undo = load_undo_from(&undo_path());
+                self.toast = Some(Toast::new(error, true));
+            }
+        }
+    }
+
+    /// A journal is only written while a rename is running and only cleared when
+    /// it finishes, so one on disk means a rename never got to the end.
+    pub fn can_recover(&self) -> bool {
+        self.recovery.is_some()
+    }
+
+    pub fn request_recover(&mut self) {
+        if self.can_recover() && self.rename.is_none() {
+            self.recover_confirm = true;
+        }
+    }
+
+    pub fn dismiss_recover(&mut self) {
+        self.recover_confirm = false;
+    }
+
+    /// Puts back the names an interrupted rename was moving, through core, then
+    /// rescans like a rename does.
+    pub fn confirm_recover(&mut self) {
+        self.recover_confirm = false;
+        match recover_from(&journal_path(), true) {
+            Ok(report) => {
+                let (restored, failed) = (report.renamed.len(), report.failed.len());
+                self.report = Some(report);
+                self.report_is_undo = true;
+                self.recovery = load_journal_from(&journal_path());
+                self.selected.clear();
+                self.toast = Some(Toast::new(
+                    if failed > 0 {
+                        format!("Restored {restored} name(s), {failed} failed.")
+                    } else {
+                        format!("Restored {restored} name(s) after an interrupted rename.")
+                    },
+                    failed > 0,
+                ));
+                if self.folder.is_some() {
+                    self.start_scan();
+                }
+            }
+            Err(error) => {
+                self.recovery = load_journal_from(&journal_path());
                 self.toast = Some(Toast::new(error, true));
             }
         }

@@ -53,7 +53,9 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    input, same output.
 5. **Plan** (`plan.rs`) pairs every clip with its target name and detects
    conflicts up front: target already exists, two clips mapping to the same
-   target, an empty rendered name, or a name that is invalid on Windows.
+   target, an empty rendered name, a name that is invalid on Windows, or a full
+   path at or past Windows' 260-unit limit (`model::path_is_too_long`, which
+   counts the folder as well as the name).
 6. **Rename** (`rename.rs`) applies a confirmed plan, checks that every source
    still exists, and moves files through temporary names. Two entry points use
    it. `rename_with_plan` refuses the whole folder while any conflict exists,
@@ -63,6 +65,14 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    put cannot shift the numbering of the ones that move. A failure part-way
    through leaves a report the caller can use; no silent partial success is
    reported as success.
+
+   Before the first file moves, the run writes a journal
+   (`journal.rs`, `rename-journal.json` next to the settings) holding each pair
+   and the temporary name it passes through, and clears it once every file has
+   reached its new name or gone back to its old one. A rename that is killed in
+   between therefore leaves a record: the next start offers to restore those
+   names, and a rename refuses to begin while a journal is still pending. The
+   restore keeps the same all-or-nothing preflight as undo.
 7. **Undo** (`undo.rs`) records the pairs a rename actually moved and can put
    those names back. It keeps the same preflight: every renamed file must still
    be there and no original name may have been taken again, or nothing moves.

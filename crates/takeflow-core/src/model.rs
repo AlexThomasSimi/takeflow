@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +8,22 @@ pub const VIDEO_EXTENSIONS: [&str; 11] = [".mp4", ".mkv", ".mov", ".avi", ".webm
 pub const GAP_CHOICES: [u32; 7] = [5, 10, 15, 30, 45, 60, 120];
 
 pub const DEFAULT_TEMPLATE: &str = "{n} - {fps}fps";
+
+/// Windows refuses a full path of 260 UTF-16 units or more, because `MAX_PATH`
+/// has to hold the terminating null as well. A rendered name that reaches this
+/// cannot be created, so it is a conflict like any other.
+pub const MAX_PATH_UNITS: usize = 260;
+
+/// The length Windows measures a path by, in UTF-16 code units.
+pub fn path_length_units(path: &Path) -> usize {
+    path.to_string_lossy().encode_utf16().count()
+}
+
+/// Whether Windows would refuse to create this path. Other platforms measure
+/// bytes with far more room, so the limit only applies where it is real.
+pub fn path_is_too_long(path: &Path) -> bool {
+    cfg!(windows) && path_length_units(path) >= MAX_PATH_UNITS
+}
 
 pub fn is_video_extension(ext: &str) -> bool {
     let lower = ext.to_ascii_lowercase();

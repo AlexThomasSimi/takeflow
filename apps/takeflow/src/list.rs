@@ -19,7 +19,19 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         ui.add_space(6.0);
         theme::banner(ui, "Preview unavailable", &error, theme::BAD);
     }
-    if let Some(report) = library.report.clone() {
+    if library.can_recover() {
+        // An interrupted rename is more urgent than any report: files may still
+        // be sitting under a temporary name.
+        let count = library.recovery.as_ref().map(|journal| journal.entries.len()).unwrap_or(0);
+        let detail = format!(
+            "A rename never finished. {count} take{} may still be under a temporary name; Takeflow can put the names back.",
+            if count == 1 { "" } else { "s" }
+        );
+        ui.add_space(6.0);
+        if theme::banner_action(ui, "A rename was interrupted", &detail, theme::WARN, Some("Restore"), true) {
+            library.request_recover();
+        }
+    } else if let Some(report) = library.report.clone() {
         let failed = report.failed.len();
         let title = if library.report_is_undo {
             format!("{} restored · {failed} failed", report.renamed.len())

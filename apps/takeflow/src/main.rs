@@ -283,6 +283,7 @@ impl eframe::App for Takeflow {
         }
         modal::show(&ctx, &mut self.library, screen);
         modal::show_undo(&ctx, &mut self.library, screen);
+        modal::show_recover(&ctx, &mut self.library, screen);
     }
 }
 

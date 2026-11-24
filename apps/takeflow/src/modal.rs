@@ -7,7 +7,7 @@
 //! and the conflict rules stay where their tests are.
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Rect, RichText, Sense, Shadow, Stroke, Ui};
-use takeflow_core::{PlanConflict, PlanEntry, RenameReport};
+use takeflow_core::{preview_recovery, PlanConflict, PlanEntry, RenameReport};
 
 use crate::state::{Library, RenameScope};
 use crate::theme;
@@ -111,6 +111,81 @@ pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect) {
         Action::Confirm => library.confirm_undo(),
         Action::Dismiss => library.dismiss_undo(),
         Action::None => {}
+    }
+}
+
+/// The restore card: what an interrupted rename would put back, from the journal
+/// it left on disk.
+pub fn show_recover(ctx: &egui::Context, library: &mut Library, screen: Rect) {
+    if !library.recover_confirm {
+        return;
+    }
+
+    egui::Area::new(Id::unique("recover-dim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
+        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha(150));
+    });
+
+    let mut action = egui::Area::new(Id::unique("recover-card"))
+        .order(egui::Order::Foreground)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .show(ctx, |ui| render(ui, &recovery_view(library)))
+        .inner;
+
+    if matches!(action, Action::None) {
+        let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
+        if escape {
+            action = Action::Dismiss;
+        } else if enter {
+            action = Action::Confirm;
+        }
+    }
+
+    match action {
+        Action::Confirm => library.confirm_recover(),
+        Action::Dismiss => library.dismiss_recover(),
+        Action::None => {}
+    }
+}
+
+fn recovery_view(library: &Library) -> View {
+    let journal = library.recovery.as_ref().expect("checked by show_recover");
+    let total = journal.entries.len();
+    let folder = std::path::Path::new(&journal.folder).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| journal.folder.clone());
+
+    let preview = preview_recovery(journal);
+    let (rows, more, banner, confirm, note) = match &preview {
+        Ok(pairs) => {
+            let rows: Vec<Row> = pairs.iter().take(5).map(|pair| Row { from: pair.from.clone(), to: pair.to.clone(), conflict: false, reason: None }).collect();
+            let more = if pairs.len() > 5 { Some(format!("and {} more…", pairs.len() - 5)) } else { None };
+            (
+                rows,
+                more,
+                None,
+                (format!("Restore {} file{}", pairs.len(), if pairs.len() == 1 { "" } else { "s" }), !pairs.is_empty()),
+                "Only names change. Every file is found before the first one moves; if one is missing or an original name has been taken again, nothing is restored."
+                    .to_string(),
+            )
+        }
+        Err(error) => (
+            Vec::new(),
+            None,
+            Some(("The names cannot be restored yet".to_string(), error.clone(), theme::BAD)),
+            ("Nothing to restore".to_string(), false),
+            "Takeflow leaves the folder exactly as it is when a file it needs is gone or a name is taken.".to_string(),
+        ),
+    };
+
+    View {
+        title: format!("Restore {total} name{}?", if total == 1 { "" } else { "s" }),
+        sub: format!("{folder} · the rename this journal describes never finished"),
+        banner,
+        rows,
+        more,
+        confirm,
+        cancel: Some(("Leave them".to_string(), true)),
+        note,
+        finished: false,
     }
 }
 

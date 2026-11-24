@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+use crate::journal::journal_path;
 use crate::model::{NumberingScope, PlanConflict, PlanEntry, Recording, RenamePlan, RenameReport};
 use crate::naming::{build_plan, PreviewOptions};
 use crate::rename::{apply_rename_plan, path_exists};
@@ -63,7 +64,7 @@ pub fn rename_with_plan(folder: &Path, recordings: &[Recording], options: &PlanO
     }
 
     verify_entries(folder, &plan.entries)?;
-    let report = apply_rename_plan(&plan.entries, true)?;
+    let report = apply_rename_plan(&journal_path(), folder, &plan.entries, true)?;
     Ok((plan, report))
 }
 
@@ -87,7 +88,7 @@ pub fn rename_ready_entries(folder: &Path, plan: &RenamePlan, confirmed: bool) -
     }
 
     verify_entries(folder, &plan.entries)?;
-    apply_rename_plan(&plan.entries, true)
+    apply_rename_plan(&journal_path(), folder, &plan.entries, true)
 }
 
 /// Re-checks every entry before anything moves: each one must still name its own

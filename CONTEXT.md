@@ -33,7 +33,7 @@ export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
 - Debug build of the app: ~40 s first time, ~9 s incremental.
-- `cargo test --workspace --all-targets`: 110 tests, ~5 s once compiled.
+- `cargo test --workspace --all-targets`: 120 tests, ~5 s once compiled.
 - Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
   binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
 - ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
@@ -166,12 +166,22 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 110 tests, `rust-ui` level with `origin` at `3f23d83` (two docs
+Version 0.2.3, 120 tests, `rust-ui` level with `origin` at `3f23d83` (two docs
 commits plus the visual fixes, pushed 2026-11-24). The portable zip in
-`packaging/windows/` was rebuilt on
-2026-11-24 from this commit, so it carries the GL switch and the fixes.
+`packaging/windows/` was rebuilt on 2026-11-24 from that commit, so it carries
+the GL switch and the fixes. Uncommitted: the rename journal and the Windows
+path-length preflight (below).
 Backlog order agreed so far: per-take choices in the conflict review, watched
 folder offering a plan (never renaming on its own), then scan performance.
+
+Added 2026-11-24 after the safety review: `rename.rs` writes
+`rename-journal.json` (next to the settings) **before** the first file moves,
+recording each pair and the temporary name it passes through; a finished run
+clears it, and `journal.rs` offers `recover_from` so the next start can put the
+names back, gated like undo (every file found, no original name taken).
+`model::path_is_too_long` makes a target at or past Windows' 260-unit path limit
+an `Invalid` conflict in the plan instead of a failure during the run. Both are
+covered in `tests/rename_safety.rs`.
 
 Fixed 2026-11-24: a clip with no metadata duration gets `LENGTH` from
 the stream duration or, failing that, a scan of the last video packet (ffprobe is

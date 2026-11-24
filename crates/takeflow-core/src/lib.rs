@@ -1,6 +1,7 @@
 pub mod apps;
 pub mod diagnostics;
 pub mod ffprobe;
+pub mod journal;
 pub mod model;
 pub mod naming;
 pub mod plan;
@@ -13,6 +14,10 @@ pub mod undo;
 pub use apps::{app_key, assign_apps, detect_app, group_by_app, AppGroup, UNKNOWN_APP};
 pub use diagnostics::{diagnostics_text, Diagnostics};
 pub use ffprobe::{find_ffprobe, probe_media, probe_status, resolve_ffprobe};
+pub use journal::{
+    clear_journal_at, journal_path, load_journal_from, preview_recovery, recover_from, recover_interrupted_rename, save_journal_to, JournalEntry,
+    RenameJournal, JOURNAL_FILE,
+};
 pub use model::*;
 pub use naming::{build_plan, render_template, sanitize_base_name, PreviewOptions, TemplateContext};
 pub use plan::{preview_plan, rename_ready_entries, rename_with_plan, PlanOptions};

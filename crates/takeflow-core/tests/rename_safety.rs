@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use takeflow_core::{
-    apply_rename_plan, load_undo_from, rename_ready_entries, rename_with_plan, save_undo_to, scan_folder, undo_from, NumberingScope, PlanConflict, PlanEntry,
-    PlanOptions, Recording, RenamePlan, RenameReport, ScanOptions,
+    apply_rename_plan, build_plan, load_journal_from, load_undo_from, preview_recovery, recover_from, rename_ready_entries, rename_with_plan, save_journal_to,
+    save_undo_to, scan_folder, undo_from, JournalEntry, NumberingScope, PlanConflict, PlanEntry, PlanOptions, PreviewOptions, Recording, RenamePlan,
+    RenameReport, ScanOptions,
 };
 
 fn temp_dir() -> tempfile::TempDir {
@@ -57,6 +59,13 @@ fn read(dir: &Path, name: &str) -> String {
     fs::read_to_string(dir.join(name)).expect("read file")
 }
 
+/// Runs a rename with a journal in its own temporary store, so no test touches
+/// the real config directory.
+fn apply(dir: &Path, entries: &[PlanEntry], confirmed: bool) -> Result<RenameReport, String> {
+    let store = temp_dir();
+    apply_rename_plan(&store.path().join("rename-journal.json"), dir, entries, confirmed)
+}
+
 #[test]
 fn renames_planned_files_and_preserves_bytes() {
     let temp = temp_dir();
@@ -65,7 +74,7 @@ fn renames_planned_files_and_preserves_bytes() {
     write(dir, "b.mp4", "CONTENT-B");
     write(dir, "notes.txt", "leave me alone");
 
-    let report = apply_rename_plan(&[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "2 - 30fps.mp4")], true).expect("rename report");
+    let report = apply(dir, &[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "2 - 30fps.mp4")], true).expect("rename report");
 
     assert_eq!(report.renamed.len(), 2);
     assert!(report.failed.is_empty());
@@ -82,7 +91,7 @@ fn refuses_to_rename_without_confirmation() {
     let dir = temp.path();
     write(dir, "a.mp4", "A");
 
-    let outcome = apply_rename_plan(&[video_entry(dir, "a.mp4", "renamed.mp4")], false);
+    let outcome = apply(dir, &[video_entry(dir, "a.mp4", "renamed.mp4")], false);
     assert!(outcome.is_err());
     assert_eq!(names(dir), vec!["a.mp4"]);
     assert_eq!(read(dir, "a.mp4"), "A");
@@ -95,7 +104,8 @@ fn skips_conflicting_and_unchanged_entries() {
     write(dir, "a.mp4", "A");
     write(dir, "taken.mp4", "TAKEN");
 
-    let report = apply_rename_plan(
+    let report = apply(
+        dir,
         &[entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4"), entry(dir, "taken.mp4", "taken.mp4", PlanConflict::Unchanged, ".mp4")],
         true,
     )
@@ -115,7 +125,7 @@ fn rolls_back_when_the_target_appears_after_planning() {
     write(dir, "a.mp4", "ORIGINAL");
     write(dir, "late.mp4", "SOMEONE ELSE");
 
-    let report = apply_rename_plan(&[video_entry(dir, "a.mp4", "late.mp4")], true).expect("report");
+    let report = apply(dir, &[video_entry(dir, "a.mp4", "late.mp4")], true).expect("report");
 
     assert!(report.renamed.is_empty());
     assert_eq!(report.failed.len(), 1);
@@ -134,7 +144,7 @@ fn reports_a_missing_source_and_renames_the_rest() {
     write(dir, "b.mp4", "B");
     fs::remove_file(dir.join("b.mp4")).expect("remove b");
 
-    let report = apply_rename_plan(&[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "2 - 30fps.mp4")], true).expect("report");
+    let report = apply(dir, &[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "2 - 30fps.mp4")], true).expect("report");
 
     assert_eq!(report.renamed.len(), 1);
     assert_eq!(report.renamed[0].to, "1 - 60fps.mp4");
@@ -150,7 +160,7 @@ fn handles_case_only_renames() {
     let dir = temp.path();
     write(dir, "Take.mp4", "CASE");
 
-    let report = apply_rename_plan(&[video_entry(dir, "Take.mp4", "take.mp4")], true).expect("report");
+    let report = apply(dir, &[video_entry(dir, "Take.mp4", "take.mp4")], true).expect("report");
 
     assert_eq!(report.renamed.len(), 1);
     assert_eq!(names(dir), vec!["take.mp4"]);
@@ -165,7 +175,7 @@ fn swaps_two_file_names_without_losing_either_file() {
     write(dir, "a.mp4", "FROM-A");
     write(dir, "b.mp4", "FROM-B");
 
-    let report = apply_rename_plan(&[video_entry(dir, "a.mp4", "b.mp4"), video_entry(dir, "b.mp4", "a.mp4")], true).expect("report");
+    let report = apply(dir, &[video_entry(dir, "a.mp4", "b.mp4"), video_entry(dir, "b.mp4", "a.mp4")], true).expect("report");
 
     assert_eq!(report.renamed.len(), 2);
     assert!(report.failed.is_empty());
@@ -181,7 +191,7 @@ fn refuses_files_that_are_not_supported_video_extensions() {
     let dir = temp.path();
     write(dir, "notes.txt", "TEXT");
 
-    let report = apply_rename_plan(&[entry(dir, "notes.txt", "notes-renamed.txt", PlanConflict::None, ".txt")], true).expect("report");
+    let report = apply(dir, &[entry(dir, "notes.txt", "notes-renamed.txt", PlanConflict::None, ".txt")], true).expect("report");
 
     assert!(report.renamed.is_empty());
     assert_eq!(report.failed.len(), 1);
@@ -198,7 +208,8 @@ fn leaves_no_temporary_files_after_a_mixed_run() {
     write(dir, "b.mp4", "B");
     write(dir, "occupied.mp4", "OCCUPIED");
 
-    let report = apply_rename_plan(
+    let report = apply(
+        dir,
         &[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "occupied.mp4"), video_entry(dir, "ghost.mp4", "3 - 30fps.mp4")],
         true,
     )
@@ -218,7 +229,7 @@ fn does_not_rename_a_directory_that_looks_like_a_video() {
     let dir = temp.path();
     fs::create_dir(dir.join("folder.mp4")).expect("create dir");
 
-    let report = apply_rename_plan(&[video_entry(dir, "folder.mp4", "renamed.mp4")], true).expect("report");
+    let report = apply(dir, &[video_entry(dir, "folder.mp4", "renamed.mp4")], true).expect("report");
 
     assert!(report.renamed.is_empty());
     assert_eq!(report.failed.len(), 1);
@@ -235,7 +246,7 @@ fn plan_uses_absolute_paths_inside_the_folder() {
 }
 
 fn rename_two(dir: &Path) -> RenameReport {
-    apply_rename_plan(&[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "2 - 30fps.mp4")], true).expect("rename")
+    apply(dir, &[video_entry(dir, "a.mp4", "1 - 60fps.mp4"), video_entry(dir, "b.mp4", "2 - 30fps.mp4")], true).expect("rename")
 }
 
 #[test]
@@ -508,8 +519,239 @@ fn a_rename_that_moved_nothing_keeps_the_previous_record() {
 
     // A plan where every target already matches: nothing moves, so the record
     // must still describe the rename that did.
-    let empty = apply_rename_plan(&[entry(dir, "a.mp4", "a.mp4", PlanConflict::Unchanged, ".mp4")], true).expect("no-op");
+    let empty = apply(dir, &[entry(dir, "a.mp4", "a.mp4", PlanConflict::Unchanged, ".mp4")], true).expect("no-op");
     save_undo_to(&record, dir, &empty).expect("no-op record");
 
     assert_eq!(load_undo_from(&record).expect("record").pairs.len(), 2);
+}
+
+fn journal_entries(dir: &Path, pairs: &[(&str, &str, &str)]) -> Vec<JournalEntry> {
+    pairs
+        .iter()
+        .map(|(from, to, temp)| JournalEntry {
+            from: from.to_string(),
+            to: to.to_string(),
+            path: dir.join(to).to_string_lossy().to_string(),
+            temp: dir.join(temp).to_string_lossy().to_string(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_rename_that_cannot_write_its_journal_moves_nothing() {
+    let temp = temp_dir();
+    let dir = temp.path().join("rec");
+    fs::create_dir(&dir).expect("mkdir");
+    write(&dir, "a.mp4", "A");
+
+    // A file where the journal's folder should be: the record cannot be written,
+    // so the rename has to stop before it touches the first file.
+    let blocker = temp.path().join("blocked");
+    fs::write(&blocker, "not a folder").expect("blocker");
+
+    let outcome = apply_rename_plan(&blocker.join("rename-journal.json"), &dir, &[video_entry(&dir, "a.mp4", "1 - 60fps.mp4")], true);
+
+    assert!(outcome.is_err(), "a rename without a journal must not start");
+    assert_eq!(names(&dir), vec!["a.mp4"]);
+    assert_eq!(read(&dir, "a.mp4"), "A");
+    assert!(leftovers(&dir).is_empty());
+}
+
+#[test]
+fn a_finished_rename_clears_its_journal() {
+    let temp = temp_dir();
+    let dir = temp.path().join("rec");
+    fs::create_dir(&dir).expect("mkdir");
+    write(&dir, "a.mp4", "A");
+    let store = temp_dir();
+    let journal = store.path().join("rename-journal.json");
+
+    let report = apply_rename_plan(&journal, &dir, &[video_entry(&dir, "a.mp4", "1 - 60fps.mp4")], true).expect("rename");
+
+    assert_eq!(report.renamed.len(), 1);
+    assert!(load_journal_from(&journal).is_none(), "a finished rename must not leave work for the next start");
+    assert!(!journal.exists());
+}
+
+#[test]
+fn a_pending_journal_stops_another_rename_starting() {
+    let temp = temp_dir();
+    let dir = temp.path().join("rec");
+    fs::create_dir(&dir).expect("mkdir");
+    write(&dir, "a.mp4", "A");
+    let store = temp_dir();
+    let journal = store.path().join("rename-journal.json");
+
+    save_journal_to(&journal, &dir, &journal_entries(&dir, &[("a.mp4", "1 - 60fps.mp4", ".takeflow-tmp-old.mp4")])).expect("journal");
+
+    let outcome = apply_rename_plan(&journal, &dir, &[video_entry(&dir, "a.mp4", "1 - 60fps.mp4")], true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("interrupted"));
+    assert_eq!(names(&dir), vec!["a.mp4"]);
+    assert!(load_journal_from(&journal).is_some(), "the pending journal survives a refused rename");
+}
+
+#[test]
+fn an_interrupted_rename_is_restored_from_its_journal() {
+    let temp = temp_dir();
+    let dir = temp.path().join("rec");
+    fs::create_dir(&dir).expect("mkdir");
+    write(&dir, "a.mp4", "CONTENT-A");
+    write(&dir, "b.mp4", "CONTENT-B");
+    let store = temp_dir();
+    let journal = store.path().join("rename-journal.json");
+
+    // What a run killed between its two phases leaves behind: one file already at
+    // its new name, one still under the temporary name it was moving through.
+    let entries = journal_entries(&dir, &[("a.mp4", "1 - 60fps.mp4", ".takeflow-tmp-crash-a.mp4"), ("b.mp4", "2 - 60fps.mp4", ".takeflow-tmp-crash-b.mp4")]);
+    save_journal_to(&journal, &dir, &entries).expect("journal");
+    fs::rename(dir.join("a.mp4"), dir.join("1 - 60fps.mp4")).expect("stage a");
+    fs::rename(dir.join("b.mp4"), dir.join(".takeflow-tmp-crash-b.mp4")).expect("stage b");
+
+    let preview = preview_recovery(&load_journal_from(&journal).expect("journal")).expect("preview");
+    assert_eq!(preview.len(), 2);
+    assert_eq!(preview[0].to, "a.mp4");
+
+    let report = recover_from(&journal, true).expect("restore");
+
+    assert_eq!(report.renamed.len(), 2);
+    assert!(report.failed.is_empty());
+    assert_eq!(names(&dir), vec!["a.mp4", "b.mp4"]);
+    assert_eq!(read(&dir, "a.mp4"), "CONTENT-A");
+    assert_eq!(read(&dir, "b.mp4"), "CONTENT-B");
+    assert!(leftovers(&dir).is_empty());
+    assert!(load_journal_from(&journal).is_none(), "a finished restore clears the journal");
+}
+
+#[test]
+fn recovery_refuses_when_a_file_cannot_be_found() {
+    let temp = temp_dir();
+    let dir = temp.path().join("rec");
+    fs::create_dir(&dir).expect("mkdir");
+    write(&dir, "a.mp4", "A");
+    let store = temp_dir();
+    let journal = store.path().join("rename-journal.json");
+
+    let entries = journal_entries(&dir, &[("a.mp4", "1 - 60fps.mp4", ".takeflow-tmp-ghost-a.mp4"), ("b.mp4", "2 - 60fps.mp4", ".takeflow-tmp-ghost-b.mp4")]);
+    save_journal_to(&journal, &dir, &entries).expect("journal");
+    // Only the first take is where the journal says; the second one is gone.
+    fs::rename(dir.join("a.mp4"), dir.join("1 - 60fps.mp4")).expect("stage a");
+
+    let outcome = recover_from(&journal, true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("could not be found"));
+    assert_eq!(names(&dir), vec!["1 - 60fps.mp4"], "nothing may move when one file is missing");
+    assert!(load_journal_from(&journal).is_some(), "a refused restore keeps its journal");
+}
+
+#[test]
+fn recovery_refuses_when_an_original_name_is_taken_again() {
+    let temp = temp_dir();
+    let dir = temp.path().join("rec");
+    fs::create_dir(&dir).expect("mkdir");
+    write(&dir, "a.mp4", "NEW-FILE");
+    write(&dir, "1 - 60fps.mp4", "RENAMED");
+    let store = temp_dir();
+    let journal = store.path().join("rename-journal.json");
+
+    save_journal_to(&journal, &dir, &journal_entries(&dir, &[("a.mp4", "1 - 60fps.mp4", ".takeflow-tmp-taken.mp4")])).expect("journal");
+
+    let outcome = recover_from(&journal, true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("taken again"));
+    assert_eq!(read(&dir, "a.mp4"), "NEW-FILE");
+    assert_eq!(read(&dir, "1 - 60fps.mp4"), "RENAMED");
+    assert!(leftovers(&dir).is_empty());
+}
+
+#[test]
+fn recovery_requires_confirmation() {
+    let temp = temp_dir();
+    let dir = temp.path().join("rec");
+    fs::create_dir(&dir).expect("mkdir");
+    write(&dir, "1 - 60fps.mp4", "RENAMED");
+    let store = temp_dir();
+    let journal = store.path().join("rename-journal.json");
+
+    save_journal_to(&journal, &dir, &journal_entries(&dir, &[("a.mp4", "1 - 60fps.mp4", ".takeflow-tmp-wait.mp4")])).expect("journal");
+
+    assert!(recover_from(&journal, false).is_err());
+    assert_eq!(names(&dir), vec!["1 - 60fps.mp4"]);
+    assert!(load_journal_from(&journal).is_some());
+}
+
+#[test]
+fn recovery_without_a_journal_is_an_error() {
+    let store = temp_dir();
+    let journal = store.path().join("rename-journal.json");
+
+    let outcome = recover_from(&journal, true);
+
+    assert!(outcome.is_err());
+    assert!(outcome.unwrap_err().contains("no interrupted rename"));
+}
+
+#[test]
+fn a_target_past_the_windows_path_limit_is_a_conflict() {
+    if !cfg!(windows) {
+        return;
+    }
+
+    // A folder deep enough that a normal name still fits but the rendered one does
+    // not; no files are created, because the plan never needs them.
+    let folder = format!("C:\\{}", "d".repeat(240));
+    let recording = Recording {
+        path: format!("{folder}\\a.mp4"),
+        file_name: "a.mp4".to_string(),
+        ext: ".mp4".to_string(),
+        size_bytes: 1,
+        created_at_ms: 1_763_137_200_000,
+        modified_at_ms: 1_763_137_200_000,
+        media: None,
+        probe_error: None,
+        app: None,
+    };
+    let existing: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+
+    let plan = build_plan(
+        &[recording],
+        &PreviewOptions {
+            template: "{n} - a deliberately long name",
+            numbering: NumberingScope::Global,
+            gap_minutes: 15,
+            only_paths: None,
+            existing_names: &existing,
+        },
+    );
+
+    assert_eq!(plan.entries.len(), 1);
+    assert_eq!(plan.conflicts, 1);
+    assert_eq!(plan.entries[0].conflict, PlanConflict::Invalid);
+    let detail = plan.entries[0].detail.clone().unwrap_or_default();
+    assert!(detail.contains("Windows allows"), "{detail}");
+}
+
+#[test]
+fn a_target_past_the_windows_path_limit_is_refused_at_apply_time() {
+    if !cfg!(windows) {
+        return;
+    }
+
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    // Long enough that the full path crosses the limit, short enough to exist.
+    let long = format!("{}.mp4", "y".repeat(250));
+
+    let report = apply(dir, &[entry(dir, "a.mp4", &long, PlanConflict::None, ".mp4")], true).expect("report");
+
+    assert!(report.renamed.is_empty());
+    assert_eq!(report.failed.len(), 1);
+    assert!(report.failed[0].error.contains("Windows allows"), "{}", report.failed[0].error);
+    assert_eq!(names(dir), vec!["a.mp4"]);
+    assert_eq!(read(dir, "a.mp4"), "A");
+    assert!(leftovers(dir).is_empty());
 }
