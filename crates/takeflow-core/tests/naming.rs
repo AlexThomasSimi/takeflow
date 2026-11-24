@@ -59,6 +59,16 @@ fn the_app_token_names_the_detected_game() {
 }
 
 #[test]
+fn the_game_token_is_the_app_token() {
+    let mut take = plain("Valorant 2026-11-22 12-19-34.mp4", 0);
+    take.app = takeflow_core::detect_app(&take.file_name, None);
+    let with_game = plan(&[take.clone()], "{game} {n}", NumberingScope::Global);
+    let with_app = plan(&[take], "{app} {n}", NumberingScope::Global);
+    assert_eq!(with_game.entries[0].to, "Valorant 1.mp4");
+    assert_eq!(with_game.entries[0].to, with_app.entries[0].to);
+}
+
+#[test]
 fn frame_rates_render_naturally() {
     assert_eq!(format_fps(Some(60.0)), "60");
     assert_eq!(format_fps(Some(59.94)), "59.94");

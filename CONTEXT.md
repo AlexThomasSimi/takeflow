@@ -5,7 +5,7 @@ first ten tool calls aren't rediscovery. `AGENTS.md` holds the rules; this holds
 the environment, the numbers and the traps. Read this, then `AGENTS.md`, then the
 file you actually came for.
 
-Last updated: 2026-11-23, version 0.2.3, branch `rust-ui`.
+Last updated: 2026-11-24, version 0.2.3, branch `rust-ui`.
 
 ## What this is
 
@@ -33,7 +33,7 @@ export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
 - Debug build of the app: ~40 s first time, ~9 s incremental.
-- `cargo test --workspace --all-targets`: 107 tests, ~5 s once compiled.
+- `cargo test --workspace --all-targets`: 110 tests, ~5 s once compiled.
 - Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
   binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
 - ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
@@ -166,8 +166,15 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 107 tests, `rust-ui` level with `origin`. Portable zip in
-`packaging/windows/` predates the GL switch — re-run `xtask portable` before
-handing someone an archive. Backlog order agreed so far: per-take choices in the
-conflict review, watched folder offering a plan (never renaming on its own),
-then scan performance.
+Version 0.2.3, 110 tests, `rust-ui` ahead of `origin` (two docs commits plus the
+unpushed visual fixes). The portable zip in `packaging/windows/` was rebuilt on
+2026-11-24 from this commit, so it carries the GL switch and the fixes.
+Backlog order agreed so far: per-take choices in the conflict review, watched
+folder offering a plan (never renaming on its own), then scan performance.
+
+Fixed 2026-11-24: a clip with no metadata duration gets `LENGTH` from
+the stream duration or, failing that, a scan of the last video packet (ffprobe is
+launched with no window so the console does not flash); `{game}` is an alias of
+`{app}`; `ORIGINAL FILE` uses middle ellipsis; the path badge is native on Windows
+(`format::native_path`); the sidebar scrolls with a hand-painted handle because
+egui's own scrollbar ignores this window's theme.

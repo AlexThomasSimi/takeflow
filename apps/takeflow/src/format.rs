@@ -125,6 +125,17 @@ pub fn fps_label(recording: &Recording) -> String {
     }
 }
 
+/// A path as this platform writes it. Settings can hold forward slashes from a
+/// pasted or hand-edited path, and a window showing `F:/Recordings/Takes` looks
+/// like a URL rather than a folder.
+pub fn native_path(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
+    }
+}
+
 /// The last path segment, which is what the folder card titles itself with.
 pub fn folder_label(folder: &str) -> String {
     let trimmed = folder.trim_end_matches(['\\', '/']);

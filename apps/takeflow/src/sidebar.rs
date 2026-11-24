@@ -5,29 +5,53 @@
 //! The automation card is collapsed by default and shows the client config for
 //! `takeflow-mcp`, the server that ships beside this executable.
 
-use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui};
 use takeflow_core::{NumberingScope, GAP_CHOICES};
 
 use crate::format;
 use crate::state::{Library, LibraryView};
 use crate::theme;
 
-const TOKENS: [&str; 10] = ["{n}", "{nn}", "{fps}", "{duration}", "{resolution}", "{codec}", "{date}", "{time}", "{session}", "{app}"];
+const TOKENS: [&str; 10] = ["{n}", "{nn}", "{fps}", "{duration}", "{resolution}", "{codec}", "{date}", "{time}", "{session}", "{game}"];
 
 pub fn show(ui: &mut Ui, library: &mut Library, backdrop: &str) {
-    egui::ScrollArea::vertical().id_salt("takeflow-sidebar").auto_shrink([false; 2]).show(ui, |ui| {
-        ui.spacing_mut().item_spacing = vec2(0.0, 12.0);
-        ui.set_width(ui.available_width());
+    // The sidebar is taller than the window at the default 1180x680. Egui's own
+    // bar is painted from widget visuals this window never uses, so it drew as a
+    // bright strip; the hint below is painted in the same glass style instead.
+    let output = egui::ScrollArea::vertical()
+        .id_salt("takeflow-sidebar")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 12.0);
+            ui.set_width(ui.available_width());
 
-        folder_card(ui, library);
-        gap_card(ui, library);
-        view_card(ui, library);
-        template_card(ui, library);
-        probe_card(ui, library);
-        mcp_card(ui, library);
-        about_card(ui, library);
-        footer(ui, backdrop);
-    });
+            folder_card(ui, library);
+            gap_card(ui, library);
+            view_card(ui, library);
+            template_card(ui, library);
+            probe_card(ui, library);
+            mcp_card(ui, library);
+            about_card(ui, library);
+            footer(ui, backdrop);
+        });
+
+    scroll_hint(ui, &output);
+}
+
+/// Where the sidebar is scrolled to, as a thin handle in the right margin.
+fn scroll_hint(ui: &Ui, output: &egui::scroll_area::ScrollAreaOutput<()>) {
+    let viewport = output.inner_rect.height();
+    let content = output.content_size.y;
+    if content <= viewport + 1.0 {
+        return;
+    }
+
+    let track = output.inner_rect;
+    let travel = track.height() - (track.height() * viewport / content).max(28.0);
+    let progress = (output.state.clamped_offset().y / (content - viewport)).clamp(0.0, 1.0);
+    let handle = Rect::from_min_size(pos2(track.right() - 3.0, track.top() + progress * travel), vec2(3.0, (track.height() * viewport / content).max(28.0)));
+    ui.painter().rect_filled(handle, CornerRadius::same(2), Color32::from_white_alpha(46));
 }
 
 fn folder_card(ui: &mut Ui, library: &mut Library) {
@@ -38,7 +62,7 @@ fn folder_card(ui: &mut Ui, library: &mut Library) {
         ui.add_space(8.0);
 
         let title = library.folder.as_deref().map(format::folder_label).unwrap_or_else(|| "Choose folder".to_string());
-        let path = library.folder.clone().unwrap_or_else(|| "Point Takeflow at your OBS recordings".to_string());
+        let path = library.folder.as_deref().map(format::native_path).unwrap_or_else(|| "Point Takeflow at your OBS recordings".to_string());
         if theme::folder_block(ui, &title, &path) {
             if let Some(picked) = pick_folder() {
                 library.set_folder(picked);

@@ -137,17 +137,22 @@ fn parse_rate(rate: Option<&str>) -> Option<f64> {
     Some((value * 1000.0).round() / 1000.0)
 }
 
+/// Seconds rounded to milliseconds, rejecting the `N/A` and non-finite values
+/// ffprobe writes when a container carries no duration.
+fn parse_seconds(value: Option<&str>) -> Option<f64> {
+    value?.parse::<f64>().ok().filter(|value| value.is_finite() && *value >= 0.0).map(|value| (value * 1000.0).round() / 1000.0)
+}
+
 fn parse_output(raw: &str) -> Result<MediaInfo, String> {
     let parsed: Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
     let stream = parsed.get("streams").and_then(|streams| streams.get(0)).cloned().unwrap_or(Value::Null);
 
     let rate = |key: &str| stream.get(key).and_then(|value| value.as_str());
-    let duration = parsed
-        .get("format")
-        .and_then(|format| format.get("duration"))
-        .and_then(|value| value.as_str())
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|value| value.is_finite());
+    let format_duration = parsed.get("format").and_then(|format| format.get("duration")).and_then(|value| value.as_str());
+    let stream_duration = stream.get("duration").and_then(|value| value.as_str());
+    // The container's duration comes first; the stream's own is the fallback for
+    // files whose header never got the container duration written.
+    let duration = parse_seconds(format_duration).or_else(|| parse_seconds(stream_duration));
 
     let title = parsed
         .get("format")
@@ -164,8 +169,78 @@ fn parse_output(raw: &str) -> Result<MediaInfo, String> {
         width: stream.get("width").and_then(|value| value.as_u64()).map(|value| value as u32),
         height: stream.get("height").and_then(|value| value.as_u64()).map(|value| value as u32),
         codec: stream.get("codec_name").and_then(|value| value.as_str()).map(|value| value.to_string()),
-        duration_sec: duration.map(|value| (value * 1000.0).round() / 1000.0),
+        duration_sec: duration,
     })
+}
+
+/// The end of the last video packet, for containers with no duration at all.
+///
+/// A Matroska file cut off mid-write is the case this exists for: ffprobe reports
+/// no `format.duration`, so the LENGTH cell showed `—` for a take that is minutes
+/// long. Demuxing the packets costs a second or two, and only runs for takes whose
+/// metadata has no duration.
+fn probe_packet_duration(ffprobe: &Path, file: &Path) -> Option<f64> {
+    let mut command = Command::new(ffprobe);
+    command
+        .arg("-v")
+        .arg("error")
+        .arg("-select_streams")
+        .arg("v:0")
+        .arg("-show_entries")
+        .arg("packet=pts_time,duration_time")
+        .arg("-of")
+        .arg("csv=p=0")
+        .arg(file.as_os_str())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hide_window(&mut command);
+
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    // Read while the child runs: a packet list is larger than the pipe buffer, so
+    // waiting first would deadlock until the timeout.
+    let reader = std::thread::spawn(move || {
+        let mut raw = String::new();
+        let _ = stdout.read_to_string(&mut raw);
+        raw
+    });
+
+    let finished = child.wait_timeout(PROBE_TIMEOUT).ok()?;
+    if finished.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let raw = reader.join().ok()?;
+    finished?;
+    duration_from_packets(&raw)
+}
+
+/// The largest packet end in `ffprobe -of csv` output (`pts_time,duration_time`).
+/// Lines ffprobe could not measure (`N/A`) are skipped.
+fn duration_from_packets(raw: &str) -> Option<f64> {
+    let mut longest: Option<f64> = None;
+    for line in raw.lines() {
+        let mut fields = line.trim().split(',');
+        let Some(start) = parse_seconds(fields.next()) else {
+            continue;
+        };
+        let length = parse_seconds(fields.next()).unwrap_or(0.0);
+        let end = start + length;
+        longest = Some(longest.map_or(end, |best| best.max(end)));
+    }
+    longest.map(|value| (value * 1000.0).round() / 1000.0).filter(|value| *value > 0.0)
+}
+
+/// Windows would otherwise flash a console window for every probe.
+fn hide_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 /// Reads FPS, resolution, codec and duration. Never writes to the file.
@@ -177,7 +252,7 @@ pub fn probe_media(ffprobe: &Path, file: &Path) -> Result<MediaInfo, String> {
         .arg("-select_streams")
         .arg("v:0")
         .arg("-show_entries")
-        .arg("stream=avg_frame_rate,r_frame_rate,width,height,codec_name")
+        .arg("stream=avg_frame_rate,r_frame_rate,width,height,codec_name,duration")
         .arg("-show_entries")
         .arg("format=duration:format_tags=title")
         .arg("-of")
@@ -186,12 +261,7 @@ pub fn probe_media(ffprobe: &Path, file: &Path) -> Result<MediaInfo, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    hide_window(&mut command);
 
     let mut child = command.spawn().map_err(|error| format!("could not start ffprobe: {error}"))?;
 
@@ -209,7 +279,30 @@ pub fn probe_media(ffprobe: &Path, file: &Path) -> Result<MediaInfo, String> {
             if !status.success() {
                 return Err(format!("ffprobe exited with {status}"));
             }
-            parse_output(&raw)
+            let mut media = parse_output(&raw)?;
+            if media.duration_sec.is_none() {
+                media.duration_sec = probe_packet_duration(ffprobe, file);
+            }
+            Ok(media)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{duration_from_packets, parse_output};
+
+    #[test]
+    fn a_missing_container_duration_falls_back_to_the_streams() {
+        let raw = r#"{"streams":[{"codec_name":"h264","width":1920,"height":1080,"avg_frame_rate":"60/1","duration":"66.500000"}],"format":{}}"#;
+        assert_eq!(parse_output(raw).unwrap().duration_sec, Some(66.5));
+    }
+
+    #[test]
+    fn the_last_packet_measures_a_container_with_no_duration() {
+        let raw = "0.000000,0.016000\n66.483000,0.016000\n66.500000,0.016000\n66.517000,0.016000\n";
+        assert_eq!(duration_from_packets(raw), Some(66.533));
+        assert_eq!(duration_from_packets("N/A,N/A\n"), None);
+        assert_eq!(duration_from_packets(""), None);
     }
 }

@@ -112,6 +112,38 @@ pub fn single_line(painter: &Painter, text: &str, font: FontId, color: Color32, 
     painter.layout_no_wrap(best, font, color)
 }
 
+/// One line ellipsised in the middle, so the end of a long name survives.
+///
+/// OBS and Replay names share a long prefix (`Replay 2026-11-18 …`), so cutting
+/// the tail left four rows reading exactly the same. The tail is what tells them
+/// apart; the head says which recorder and day.
+pub fn middle_line(painter: &Painter, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let width = width.max(1.0);
+    let full = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    if full.size().x <= width {
+        return full;
+    }
+
+    let characters: Vec<char> = text.chars().collect();
+    let mut best = "…".to_string();
+    let mut low = 0usize;
+    let mut high = characters.len().saturating_sub(1);
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        // A little more of the tail than the head: extensions and timestamps sit there.
+        let head = middle * 2 / 5;
+        let tail = middle - head;
+        let candidate = format!("{}…{}", characters[..head].iter().collect::<String>(), characters[characters.len() - tail..].iter().collect::<String>());
+        if painter.layout_no_wrap(candidate.clone(), font.clone(), color).size().x <= width {
+            best = candidate;
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    painter.layout_no_wrap(best, font, color)
+}
+
 /// Wrapped body text (the sidebar hints and the empty state copy).
 pub fn paragraph(ui: &mut Ui, text: &str, font: FontId, color: Color32, line_height: f32) -> Rect {
     let width = ui.available_width();

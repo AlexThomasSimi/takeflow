@@ -197,7 +197,7 @@ impl Takeflow {
         painter.galley(pos2(version_pos.x + version.size().x + 9.0, bar.center().y - tag.size().y / 2.0), tag, theme::FAINT);
 
         // .path-chip: the current folder, centred and truncated.
-        let label = self.library.folder.clone().unwrap_or_else(|| "No recording folder selected".to_string());
+        let label = self.library.folder.as_deref().map(format::native_path).unwrap_or_else(|| "No recording folder selected".to_string());
         let max_width = (bar.width() * 0.62).min(560.0);
         let galley = theme::single_line(painter, &label, FontId::proportional(11.5), theme::MUTED, max_width - 28.0);
         let chip = Rect::from_center_size(pos2(bar.center().x, bar.center().y), vec2(galley.size().x + 28.0, 26.0));

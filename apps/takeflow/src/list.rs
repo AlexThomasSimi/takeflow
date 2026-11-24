@@ -323,7 +323,7 @@ fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &
     // `columns.x` is relative to the card; the card starts where the row starts.
     let left = row.left();
 
-    let name = theme::single_line(painter, &recording.file_name, FontId::proportional(12.5), theme::INK, columns.w[1]);
+    let name = theme::middle_line(painter, &recording.file_name, FontId::proportional(12.5), theme::INK, columns.w[1]);
     painter.galley(pos2(left + columns.x[1], stack_top - 2.0), name.clone(), theme::INK);
 
     let sub = theme::single_line(painter, &format::row_note(recording, folder), FontId::proportional(10.0), theme::FAINT, columns.w[1]);
