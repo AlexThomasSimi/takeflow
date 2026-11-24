@@ -166,8 +166,9 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 110 tests, `rust-ui` ahead of `origin` (two docs commits plus the
-unpushed visual fixes). The portable zip in `packaging/windows/` was rebuilt on
+Version 0.2.3, 110 tests, `rust-ui` level with `origin` at `3f23d83` (two docs
+commits plus the visual fixes, pushed 2026-11-24). The portable zip in
+`packaging/windows/` was rebuilt on
 2026-11-24 from this commit, so it carries the GL switch and the fixes.
 Backlog order agreed so far: per-take choices in the conflict review, watched
 folder offering a plan (never renaming on its own), then scan performance.
