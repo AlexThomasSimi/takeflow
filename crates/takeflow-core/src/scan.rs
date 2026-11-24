@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ffprobe::{probe_media, probe_status};
 use crate::model::{is_video_extension, ProbeStatus, Recording, ScanProgress, ScanResult};
+use crate::probe_cache::ProbeCache;
 
 const PROBE_CONCURRENCY: usize = 4;
 
@@ -152,7 +153,7 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
     let probe = probe_status(options.ffprobe_path);
     if options.probe {
         match probe.path.clone() {
-            Some(ffprobe) => probe_recordings(&mut recordings, Path::new(&ffprobe), &|_| {}),
+            Some(ffprobe) => probe_with_cache(&mut recordings, Path::new(&ffprobe), &|_| {}),
             None => {
                 let message = probe.error.clone().unwrap_or_else(|| "ffprobe unavailable".to_string());
                 for recording in &mut recordings {
@@ -168,6 +169,53 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
     crate::apps::assign_apps(&mut recordings);
 
     Ok(ScanOutput { recordings, skipped_files, probe })
+}
+
+/// Probes the takes this folder has not had read before, answering the rest from
+/// the probe cache.
+///
+/// Only files whose size and modification stamp still match an entry are answered
+/// from the cache, so a take that was written to, replaced or truncated is read
+/// again; a rename changes neither, which is what keeps renaming a folder free.
+/// The cache is an optimization, so a failure to write it never fails the scan and
+/// a failed probe is not kept — the take is retried while the folder is open.
+fn probe_with_cache(recordings: &mut [Recording], ffprobe: &Path, on_progress: &(dyn Fn(ScanProgress) + Sync)) {
+    let mut cache = ProbeCache::load();
+    let mut pending: Vec<usize> = Vec::new();
+    let mut touched = false;
+
+    for (index, recording) in recordings.iter_mut().enumerate() {
+        if recording.media.is_some() {
+            continue;
+        }
+        match cache.take(recording) {
+            Some(media) => {
+                // The row fills exactly as it would have when ffprobe answered.
+                on_progress(ScanProgress { path: recording.path.clone(), media: Some(media.clone()), probe_error: None });
+                cache.remember(recording, media.clone());
+                recording.media = Some(media);
+                touched = true;
+            }
+            None => pending.push(index),
+        }
+    }
+
+    if !pending.is_empty() {
+        let mut missing: Vec<Recording> = pending.iter().map(|index| recordings[*index].clone()).collect();
+        probe_recordings(&mut missing, ffprobe, on_progress);
+        for (index, probed) in pending.into_iter().zip(missing) {
+            if let Some(media) = &probed.media {
+                cache.remember(&probed, media.clone());
+                touched = true;
+            }
+            recordings[index].media = probed.media;
+            recordings[index].probe_error = probed.probe_error;
+        }
+    }
+
+    if touched {
+        let _ = cache.save();
+    }
 }
 
 /// Probes missing metadata in parallel and reports each result as it arrives.
@@ -218,7 +266,7 @@ pub fn read_library(folder: &Path, ffprobe_path: Option<&str>, probe: bool, on_p
 
     if probe {
         match output.probe.path.clone() {
-            Some(ffprobe) => probe_recordings(&mut output.recordings, Path::new(&ffprobe), on_progress),
+            Some(ffprobe) => probe_with_cache(&mut output.recordings, Path::new(&ffprobe), on_progress),
             None => {
                 let message = output.probe.error.clone().unwrap_or_else(|| "ffprobe unavailable".to_string());
                 for recording in &mut output.recordings {

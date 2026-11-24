@@ -17,7 +17,7 @@ frontend build, no server, no network, no telemetry, no updater, no account.
 | Path | What lives there |
 | --- | --- |
 | `apps/takeflow/` | the only window: `main.rs` (backend choice, titlebar), `state.rs` (library state), `list.rs`, `sidebar.rs`, `modal.rs` (rename + undo dialogs), `theme.rs`, `glass.rs`, `shaders.rs`, `backdrop.rs`, `format.rs` |
-| `crates/takeflow-core/` | every decision: `scan.rs`, `sessions.rs`, `naming.rs`, `plan.rs`, `rename.rs`, `undo.rs`, `settings.rs`, `apps.rs`, `ffprobe.rs`, `diagnostics.rs` |
+| `crates/takeflow-core/` | every decision: `scan.rs`, `sessions.rs`, `naming.rs`, `plan.rs`, `rename.rs`, `journal.rs`, `undo.rs`, `settings.rs`, `apps.rs`, `ffprobe.rs`, `probe_cache.rs`, `diagnostics.rs` |
 | `crates/takeflow-mcp/` | MCP server over stdio, same core |
 | `xtask/` | packaging: portable zip + `.sha256`, nothing but Cargo |
 | `docs/ARCHITECTURE.md` | the flow and the invariants |
@@ -33,7 +33,7 @@ export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
 - Debug build of the app: ~40 s first time, ~9 s incremental.
-- `cargo test --workspace --all-targets`: 120 tests, ~5 s once compiled.
+- `cargo test --workspace --all-targets`: 124 tests, ~5 s once compiled.
 - Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
   binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
 - ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
@@ -166,11 +166,12 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 120 tests, `rust-ui` level with `origin` at `3f23d83` (two docs
-commits plus the visual fixes, pushed 2026-11-24). The portable zip in
-`packaging/windows/` was rebuilt on 2026-11-24 from that commit, so it carries
-the GL switch and the fixes. Uncommitted: the rename journal and the Windows
-path-length preflight (below).
+Version 0.2.3, 124 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
+journal, the boot recovery card and the Windows path-length preflight) is local
+and not pushed, and the probe cache below is uncommitted. `origin` still has
+`3f23d83`, so the portable zip in `packaging/windows/`, rebuilt on 2026-11-24
+from that commit, carries the GL switch and the visual fixes but none of the
+newer safety work.
 Backlog order agreed so far: per-take choices in the conflict review, watched
 folder offering a plan (never renaming on its own), then scan performance.
 
@@ -182,6 +183,17 @@ names back, gated like undo (every file found, no original name taken).
 `model::path_is_too_long` makes a target at or past Windows' 260-unit path limit
 an `Invalid` conflict in the plan instead of a failure during the run. Both are
 covered in `tests/rename_safety.rs`.
+
+Added 2026-11-24 for scan speed: `probe_cache.rs` keeps each probe's answer in
+`probe-cache.json` beside the settings, keyed by size and modification stamp
+rather than path — a rename changes neither, so renaming a folder costs no
+probes. An entry is handed out once per scan and saved back under the take's
+current name, so two lookalike files cannot share one answer; a take whose stamp
+or size changed is probed again, a failed probe is never kept, and a cache that
+cannot be read or written simply means probing. On `F:\Recordings\Takes` (8
+takes, 1.1 GB) a scan went from 855–989 ms to 1 ms warm, with 771 ms for the
+first scan that fills the cache, and identical results. Capped at 20 000
+entries, oldest dropped first.
 
 Fixed 2026-11-24: a clip with no metadata duration gets `LENGTH` from
 the stream duration or, failing that, a scan of the last video packet (ffprobe is

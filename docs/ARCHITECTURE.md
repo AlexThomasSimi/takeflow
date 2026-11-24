@@ -38,7 +38,10 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    than fails. A take's capture time starts as the earlier of creation and
    modification time, then moves to modification minus duration once `ffprobe`
    has one: a copy resets creation time, but the end stamp and the length still
-   say when the recording began.
+   say when the recording began. Each answer is kept in `probe-cache.json`
+   (`probe_cache.rs`) keyed by size and modification stamp rather than path, so a
+   rescan only probes new or changed takes and a rename — which changes neither —
+   costs no probes at all.
 2. **Sessions** (`sessions.rs`) sorts clips by capture time and starts a new
    session when the gap exceeds the configured threshold. Filenames are never
    the grouping signal, so a manual rename does not split a run.
