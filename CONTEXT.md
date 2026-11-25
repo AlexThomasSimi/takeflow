@@ -140,9 +140,11 @@ any hand-edited or truncated config loses the folder without a word.
 - Symlinked folders are not followed; unreadable subfolders are skipped silently.
 - Two same-named takes in one folder sort by exact name, then path.
 - A downloader resetting mtime still defeats capture-time recovery.
-- A conflict review lists every blocked take and scrolls past six rows; the ready
-  takes are shown in the library's NEW NAME column, not in the dialog. Clicking a
-  blocked row opens a name field — core decides whether the name can be used.
+- A conflict review lists every blocked take and scrolls past seven rows; the
+  ready takes are shown in the library's NEW NAME column, not in the dialog.
+  Clicking a blocked row opens a name field — core decides whether the name can
+  be used — and a take given its own name keeps its row, so the name can be
+  changed again without closing the review.
 - `%APPDATA%\Takeflow` on this machine also holds ~17 MB of Chromium leftovers
   (`GPUCache`, `DevToolsActivePort`, `DIPS`) from an older webview build. Not
   this binary's doing; safe to delete.
@@ -192,7 +194,9 @@ opens a name field; `plan::retarget_entry` keeps the take's extension and accept
 the typed name only if Windows allows it, the full path fits, nothing on disk has
 it and no other entry of the plan wants it. A refused name leaves the take
 blocked and says why; an accepted one becomes part of the reviewed plan, which
-`rename_ready_entries` then applies. Covered in `tests/rename_safety.rs`.
+`rename_ready_entries` then applies. The take also stays listed, marked with the
+name it was given, so clicking it again reopens the field on that name instead
+of forcing the dialog closed. Covered in `tests/rename_safety.rs`.
 
 Added 2026-11-24 for scan speed: `probe_cache.rs` keeps each probe's answer in
 `probe-cache.json` beside the settings, keyed by size and modification stamp

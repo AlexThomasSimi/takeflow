@@ -417,8 +417,16 @@ fn view(library: &Library) -> View {
     // takes are named instead of only counted.
     let blocked_entries: Vec<&PlanEntry> =
         entries.iter().filter(|entry| matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid)).collect();
+    // A take that was given a name of its own is no longer a conflict, but it
+    // stays in the review: otherwise its new name could only be changed by
+    // closing the dialog, which would throw that name away.
+    let named_entries: Vec<&PlanEntry> = entries
+        .iter()
+        .filter(|entry| flow.named.contains(&entry.path) && !matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid))
+        .collect();
     let blocked = !blocked_entries.is_empty();
-    let nothing = !blocked && !entries.is_empty() && actionable == 0;
+    let named = !named_entries.is_empty();
+    let nothing = !blocked && !named && !entries.is_empty() && actionable == 0;
 
     // Not every conflict is a name someone else holds: a duplicate or an empty
     // rendered name blocks just as hard, so the title says what actually happens.
@@ -452,21 +460,38 @@ fn view(library: &Library) -> View {
         None
     };
 
-    let rows: Vec<Row> = if blocked {
-        blocked_entries
-            .iter()
-            .map(|entry| Row {
-                from: entry.from.clone(),
-                to: entry.to.clone(),
-                conflict: true,
-                reason: entry.detail.clone(),
-                // Naming stays open until the rename starts.
-                path: (!flow.running).then(|| entry.path.clone()),
-                editing: flow.retarget.as_ref().is_some_and(|draft| draft.path == entry.path),
-            })
-            .collect()
+    // Naming stays open until the rename starts, so every row that can take a
+    // name of its own is a control in both lists.
+    let editing = |entry: &PlanEntry| flow.retarget.as_ref().is_some_and(|draft| draft.path == entry.path);
+    let (rows, more): (Vec<Row>, Option<String>) = if blocked || named {
+        let blocked_rows = blocked_entries.iter().map(|entry| Row {
+            from: entry.from.clone(),
+            to: entry.to.clone(),
+            conflict: true,
+            reason: entry.detail.clone(),
+            path: (!flow.running).then(|| entry.path.clone()),
+            editing: editing(entry),
+        });
+        // A named take keeps its row, marked as the user's own name, so clicking
+        // it again reopens the field on the name it now has.
+        let named_rows = named_entries.iter().map(|entry| Row {
+            from: entry.from.clone(),
+            to: entry.to.clone(),
+            conflict: false,
+            reason: Some(
+                if entry.conflict == PlanConflict::Unchanged {
+                    "This is already its name — click to change it"
+                } else {
+                    "Your name for this take — click to change it"
+                }
+                .to_string(),
+            ),
+            path: (!flow.running).then(|| entry.path.clone()),
+            editing: editing(entry),
+        });
+        (blocked_rows.chain(named_rows).collect(), None)
     } else {
-        entries
+        let rows = entries
             .iter()
             .take(5)
             .map(|entry| Row {
@@ -477,9 +502,10 @@ fn view(library: &Library) -> View {
                 path: None,
                 editing: false,
             })
-            .collect()
+            .collect();
+        let more = (entries.len() > 5).then(|| format!("and {} more…", entries.len() - 5));
+        (rows, more)
     };
-    let more = if !blocked && entries.len() > rows.len() { Some(format!("and {} more…", entries.len() - rows.len())) } else { None };
 
     let confirm_label = if flow.running {
         "Renaming…".to_string()
@@ -491,7 +517,11 @@ fn view(library: &Library) -> View {
         format!("Rename the {actionable} ready")
     };
 
-    let note = if blocked { format!("Click a blocked take to give it a name of its own. {safety}") } else { safety.to_string() };
+    let note = if blocked || named {
+        format!("Click a take in the list to give it a name of its own, or change the one it will get. {safety}")
+    } else {
+        safety.to_string()
+    };
 
     View {
         title,

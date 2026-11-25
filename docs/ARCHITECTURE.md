@@ -62,7 +62,8 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    one take at a time: `retarget_entry` gives a blocked take a name the user
    typed, keeps the take's own extension, and applies the same rules — legal on
    Windows, fits the folder, free on disk, and not claimed by another entry —
-   before the name is accepted into the plan.
+   before the name is accepted into the plan. The take keeps its row in the
+   review afterwards, so a name can be corrected without starting over.
 6. **Rename** (`rename.rs`) applies a confirmed plan, checks that every source
    still exists, and moves files through temporary names. Two entry points use
    it. `rename_with_plan` refuses the whole folder while any conflict exists,

@@ -71,6 +71,10 @@ pub struct RenameFlow {
     pub running: bool,
     pub report: Option<RenameReport>,
     pub retarget: Option<RetargetDraft>,
+    /// Takes given a name of their own, in the order they were named. They are no
+    /// longer conflicts, but the review keeps listing them so the name can be
+    /// changed again without closing the dialog and losing it.
+    pub named: Vec<String>,
 }
 
 impl RenameFlow {
@@ -575,7 +579,7 @@ impl Library {
             Err(error) => (None, Some(error)),
         };
 
-        self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None, retarget: None });
+        self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None, retarget: None, named: Vec::new() });
     }
 
     /// Opens the name field on a blocked take. It starts on the name the template
@@ -614,7 +618,12 @@ impl Library {
         };
         let outcome = retarget_entry(plan, &path, &base);
         match outcome {
-            Ok(()) => flow.retarget = None,
+            Ok(()) => {
+                flow.retarget = None;
+                if !flow.named.contains(&path) {
+                    flow.named.push(path);
+                }
+            }
             Err(error) => {
                 if let Some(draft) = flow.retarget.as_mut() {
                     draft.error = Some(error);
