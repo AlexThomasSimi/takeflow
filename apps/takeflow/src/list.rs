@@ -62,6 +62,19 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         }
     }
 
+    if !library.new_takes.is_empty() {
+        // Takes that landed after the scan are an offer, not an action: the button
+        // opens the review, and the rename still waits for the dialog's confirm.
+        let count = library.new_takes.len();
+        let (takes, them) = if count == 1 { ("take", "it") } else { ("takes", "them") };
+        let title = format!("{count} new or changed {takes} since the scan");
+        let detail = format!("Nothing has been renamed. Preview the names Takeflow would give {them}, then confirm what moves.");
+        ui.add_space(6.0);
+        if theme::banner_action(ui, &title, &detail, theme::ACCENT, Some("Preview"), true) {
+            library.review_new_takes();
+        }
+    }
+
     ui.add_space(4.0);
     egui::ScrollArea::vertical().id_salt("takeflow-library").auto_shrink([false; 2]).show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 10.0);

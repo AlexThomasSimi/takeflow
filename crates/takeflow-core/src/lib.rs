@@ -11,6 +11,7 @@ pub mod scan;
 pub mod sessions;
 pub mod settings;
 pub mod undo;
+pub mod watch;
 
 pub use apps::{app_key, assign_apps, detect_app, group_by_app, AppGroup, UNKNOWN_APP};
 pub use diagnostics::{diagnostics_text, Diagnostics};
@@ -30,3 +31,4 @@ pub use settings::{
     with_preset, SettingsPatch,
 };
 pub use undo::{clear_undo_at, load_undo_from, save_undo_to, undo_from, undo_last_rename, undo_path, UndoRecord, UNDO_FILE};
+pub use watch::{list_takes, now_ms, settled_new_takes, stamps_of, TakeStamp, SETTLE_MS};

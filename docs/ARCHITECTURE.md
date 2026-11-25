@@ -85,7 +85,15 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    those names back. It keeps the same preflight: every renamed file must still
    be there and no original name may have been taken again, or nothing moves.
    A finished undo drops the record, so it cannot be applied twice.
-8. **Settings** (`settings.rs`) persists the folder, pattern, gap threshold and
+8. **Watch** (`watch.rs`) lists the open folder every couple of seconds — paths,
+   sizes and modification stamps, no probing — and compares it with the listing
+   the last scan produced. A take that is new, or whose size or stamp changed, is
+   reported once it has not been written to for five seconds, so a recording
+   still being written is never planned with the length it had mid-recording.
+   Both the walk and the settle rule live in core; the window only shows the
+   count and offers the review. There is no path from the watch to a rename: the
+   offer opens the same dialog and needs the same confirmation.
+9. **Settings** (`settings.rs`) persists the folder, pattern, gap threshold and
    `ffprobe` path as JSON under the config directory
    (`TAKEFLOW_CONFIG_DIR` overrides it). A folder may carry its own name
    template (`presets`, keyed by `folder_key`); `effective_template` resolves

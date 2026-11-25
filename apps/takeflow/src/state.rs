@@ -8,20 +8,33 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    diagnostics_text, effective_template, group_by_app, group_into_sessions, journal_path, load_journal_from, load_settings, load_undo_from, preset_for,
-    preview_plan, probe_status, read_library, recover_from, rename_ready_entries, retarget_entry, save_preset, save_settings, save_undo_to, undo_last_rename,
-    undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress,
-    ScanResult, Session, Settings, SettingsPatch, UndoRecord,
+    diagnostics_text, effective_template, group_by_app, group_into_sessions, journal_path, list_takes, load_journal_from, load_settings, load_undo_from,
+    now_ms, preset_for, preview_plan, probe_status, read_library, recover_from, rename_ready_entries, retarget_entry, save_preset, save_settings, save_undo_to,
+    settled_new_takes, stamps_of, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording,
+    RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
 };
 
 enum ScanMessage {
     Progress(ScanProgress),
     Done(Box<Result<ScanResult, String>>),
+}
+
+/// How often the open folder is listed for takes that landed after the scan. It
+/// is a read of the folder's entries only — no probing, no writes — so it stays
+/// cheap on a large folder, and a few seconds of delay costs nothing.
+const WATCH_INTERVAL: Duration = Duration::from_millis(2_000);
+
+/// The background poll of the open folder. It only ever reports paths that are
+/// new or changed since the scan; naming and renaming stay with the dialog.
+struct Watch {
+    rx: Receiver<Vec<String>>,
+    stop: Arc<AtomicBool>,
 }
 
 pub struct Toast {
@@ -136,7 +149,14 @@ pub struct Library {
     /// The "Restore the names an interrupted rename was moving?" card is open.
     pub recover_confirm: bool,
 
+    /// Takes the watch has seen land in the open folder since the scan. Shown as
+    /// an offer; nothing about them has been renamed.
+    pub new_takes: Vec<String>,
     scan: Option<Receiver<ScanMessage>>,
+    watch: Option<Watch>,
+    /// Whether the scan now running was started by the new-takes offer, which
+    /// then opens the review on what it found.
+    review_after_scan: bool,
     rename_rx: Option<Receiver<Result<(RenamePlan, RenameReport), String>>>,
     sessions_dirty: bool,
     plan_due: Option<Instant>,
@@ -176,7 +196,10 @@ impl Library {
             undo_confirm: false,
             recovery: load_journal_from(&journal_path()),
             recover_confirm: false,
+            new_takes: Vec::new(),
             scan: None,
+            watch: None,
+            review_after_scan: false,
             rename_rx: None,
             sessions_dirty: true,
             plan_due: None,
@@ -216,6 +239,64 @@ impl Library {
             let result = read_library(Path::new(&folder), ffprobe.as_deref(), true, &on_progress);
             let _ = sender.send(ScanMessage::Done(Box::new(result)));
         });
+    }
+
+    /// Lists the open folder every couple of seconds for takes that landed after
+    /// the scan, so the window can offer a plan for them. Nothing here renames:
+    /// the list is only what the dialog would then show.
+    fn start_watch(&mut self) {
+        self.stop_watch();
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let known = stamps_of(&self.recordings);
+        let (sender, receiver) = channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let halted = Arc::clone(&stop);
+
+        std::thread::spawn(move || loop {
+            if halted.load(Ordering::Relaxed) {
+                return;
+            }
+            std::thread::sleep(WATCH_INTERVAL);
+            if halted.load(Ordering::Relaxed) {
+                return;
+            }
+            let Ok(current) = list_takes(Path::new(&folder)) else {
+                continue;
+            };
+            // A closed channel means the library is gone or the watch was restarted.
+            if sender.send(settled_new_takes(&known, &current, now_ms())).is_err() {
+                return;
+            }
+        });
+
+        self.watch = Some(Watch { rx: receiver, stop });
+    }
+
+    /// Ends the current poll, and with it the offer that poll produced: the list
+    /// belongs to the folder it was taken from, not to the next one.
+    fn stop_watch(&mut self) {
+        if let Some(watch) = self.watch.take() {
+            watch.stop.store(true, Ordering::Relaxed);
+        }
+        self.new_takes.clear();
+    }
+
+    /// Whether a poll is running, which is what keeps the window ticking while it
+    /// would otherwise have nothing to redraw.
+    pub fn watching(&self) -> bool {
+        self.watch.is_some()
+    }
+
+    /// The offer's button: read the folder again and open the review on what it
+    /// found. The dialog still needs a confirmation before any file moves.
+    pub fn review_new_takes(&mut self) {
+        if self.folder.is_none() || self.scanning || self.rename.is_some() {
+            return;
+        }
+        self.review_after_scan = true;
+        self.start_scan();
     }
 
     /// Drains worker messages and applies any debounced plan/settings work.
@@ -259,9 +340,26 @@ impl Library {
             }
         }
 
+        // The watch thread cannot wake the window itself; the latest listing it
+        // compared is read here.
+        if let Some(watch) = self.watch.as_ref() {
+            while let Ok(paths) = watch.rx.try_recv() {
+                if self.new_takes != paths {
+                    self.new_takes = paths;
+                    changed = true;
+                }
+            }
+        }
+
         if finished {
             self.scan = None;
             self.scanning = false;
+            // The folder as this scan just read it is the baseline the watch
+            // compares against, so nothing already listed is offered again.
+            self.start_watch();
+            if std::mem::take(&mut self.review_after_scan) && !self.recordings.is_empty() {
+                self.open_rename(RenameScope::All);
+            }
         }
 
         if self.sessions_dirty {
@@ -389,6 +487,7 @@ impl Library {
         self.report_is_undo = false;
         self.plan = None;
         self.plan_error = None;
+        self.stop_watch();
         self.start_scan();
     }
 

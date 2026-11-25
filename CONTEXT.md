@@ -5,7 +5,7 @@ first ten tool calls aren't rediscovery. `AGENTS.md` holds the rules; this holds
 the environment, the numbers and the traps. Read this, then `AGENTS.md`, then the
 file you actually came for.
 
-Last updated: 2026-11-24, version 0.2.3, branch `rust-ui`.
+Last updated: 2026-11-25, version 0.2.3, branch `rust-ui`.
 
 ## What this is
 
@@ -134,6 +134,13 @@ any hand-edited or truncated config loses the folder without a word.
 - Settings are JSON in `%APPDATA%\Takeflow\config.json`; per-folder name presets
   are keyed by `folder_key`, and `effective_template` is the single resolver used
   by preview, rename and MCP.
+- While a folder is open, `watch.rs` lists it every two seconds (paths, sizes and
+  stamps only — no `ffprobe`) and compares that against the scan it was seeded
+  with. A take that is new, or whose size or stamp changed, is offered once it has
+  not been written to for five seconds, so a take OBS is still recording is never
+  planned with a half-written length. The window shows a "new or changed takes"
+  banner whose button rescans and opens the review; nothing renames until the
+  dialog is confirmed.
 
 ## Known limits (don't "fix" these by accident)
 
@@ -169,7 +176,7 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 132 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
+Version 0.2.3, 140 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
 journal, the boot recovery card and the Windows path-length preflight),
 `f202ea6` (the probe cache) and the two commits after them — the data the cache
 stores and per-take naming in the conflict review — are local and not pushed.
@@ -177,8 +184,7 @@ stores and per-take naming in the conflict review — are local and not pushed.
 `3f23d83`, so the portable zip in `packaging/windows/`, rebuilt on 2026-11-24
 from that commit, carries the GL switch and the visual fixes but none of the
 newer safety work.
-Backlog order: a watched folder offering a plan (never renaming on its own), then
-scan performance.
+Backlog order: scan performance, then session titles from a sidecar.
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,
@@ -215,3 +221,13 @@ launched with no window so the console does not flash); `{game}` is an alias of
 `{app}`; `ORIGINAL FILE` uses middle ellipsis; the path badge is native on Windows
 (`format::native_path`); the sidebar scrolls with a hand-painted handle because
 egui's own scrollbar ignores this window's theme.
+
+Added 2026-11-25: the open folder is watched. `scan.rs` now exposes one walk
+(`find_videos`) used by both the scan and `watch.rs`, so what the watch notices is
+exactly what a scan would list, subfolders and skipped files included. The app
+keeps a thread that lists the folder every two seconds and reports only paths, a
+baseline taken from the scan (`stamps_of`) and a five-second settle window; the
+library shows a banner counting them, and its Preview button rescans and opens
+the rename review on all takes. Watching can only offer a plan: there is no code
+path from it to a rename, and the banner says nothing has been renamed. Covered
+in `tests/watch.rs`.

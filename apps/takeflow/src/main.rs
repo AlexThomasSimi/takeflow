@@ -258,6 +258,10 @@ impl eframe::App for Takeflow {
         self.library.poll();
         if self.library.busy() || self.library.toast.is_some() {
             ctx.request_repaint_after(Duration::from_millis(120));
+        } else if self.library.watching() {
+            // The watch thread cannot wake the window, so an otherwise idle window
+            // ticks slowly to pick up a take that landed while nothing moved.
+            ctx.request_repaint_after(Duration::from_millis(600));
         }
 
         let body = Rect::from_min_max(pos2(screen.left(), titlebar.bottom()), screen.max);

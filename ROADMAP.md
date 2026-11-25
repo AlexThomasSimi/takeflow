@@ -22,6 +22,8 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 * Per-take choices in that review: a blocked take can be given a name of its
   own — checked against the folder and the rest of the plan — and then moves
   with the others.
+* A watched folder: new or changed takes are noticed while the app is open and
+  offered as a plan — rescan and review — with no rename without confirmation.
 * Windows portable build, release and test builds.
 
 ## Next
@@ -33,8 +35,6 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 
 * Additional platforms. The core and the window are portable and build on macOS and
   Linux; the platform blur is Windows-first today.
-* A watched folder that offers a plan when new recordings land, without ever
-  renaming on its own.
 * Richer `takeflow-mcp` tools once agent clients commonly support them.
 
 ## Not planned

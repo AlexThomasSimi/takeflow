@@ -89,14 +89,28 @@ pub fn relative_folder(path: &str, root: &str) -> Option<String> {
     Some(relative.to_string_lossy().to_string())
 }
 
-/// Lists video files in a folder and in every folder below it. Folders that are
-/// symbolic links are not followed, so a link back into the tree cannot loop,
-/// and a subfolder that cannot be read is left out rather than failing the scan.
-/// Files are read, never written.
-pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutput, String> {
+/// A video file as the walk finds it: everything a scan records before it asks
+/// `ffprobe` anything, and nothing that needs the file open.
+pub(crate) struct FoundVideo {
+    pub path: std::path::PathBuf,
+    pub file_name: String,
+    pub ext: String,
+    pub size_bytes: u64,
+    pub created_ms: i64,
+    pub modified_ms: i64,
+}
+
+/// Every video file at or below `folder`, and how many entries were skipped.
+///
+/// Folders that are symbolic links are not followed, so a link back into the tree
+/// cannot loop, and a subfolder that cannot be read is left out rather than
+/// failing the walk. Files are read, never written. `scan_folder` and the folder
+/// watch both come through here, so what the watch notices is exactly what a
+/// scan would list.
+pub(crate) fn find_videos(folder: &Path) -> Result<(Vec<FoundVideo>, usize), String> {
     let mut pending = vec![std::fs::read_dir(folder).map_err(|error| format!("could not read {}: {error}", folder.display()))?];
 
-    let mut recordings: Vec<Recording> = Vec::new();
+    let mut found: Vec<FoundVideo> = Vec::new();
     let mut skipped_files: usize = 0;
 
     while let Some(entries) = pending.pop() {
@@ -131,22 +145,41 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
                 continue;
             };
 
-            let modified = timestamp_ms(metadata.modified().unwrap_or(UNIX_EPOCH));
-            let created = capture_time_ms(metadata.created().map(timestamp_ms).unwrap_or(0), modified);
+            let modified_ms = timestamp_ms(metadata.modified().unwrap_or(UNIX_EPOCH));
 
-            recordings.push(Recording {
-                path: path.to_string_lossy().to_string(),
+            found.push(FoundVideo {
                 file_name: entry.file_name().to_string_lossy().to_string(),
                 ext,
                 size_bytes: metadata.len(),
-                created_at_ms: created,
-                modified_at_ms: modified,
-                media: None,
-                probe_error: None,
-                app: None,
+                created_ms: capture_time_ms(metadata.created().map(timestamp_ms).unwrap_or(0), modified_ms),
+                modified_ms,
+                path,
             });
         }
     }
+
+    Ok((found, skipped_files))
+}
+
+/// Lists video files in a folder and in every folder below it. Files are read,
+/// never written.
+pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutput, String> {
+    let (found, skipped_files) = find_videos(folder)?;
+
+    let mut recordings: Vec<Recording> = found
+        .into_iter()
+        .map(|file| Recording {
+            path: file.path.to_string_lossy().to_string(),
+            file_name: file.file_name,
+            ext: file.ext,
+            size_bytes: file.size_bytes,
+            created_at_ms: file.created_ms,
+            modified_at_ms: file.modified_ms,
+            media: None,
+            probe_error: None,
+            app: None,
+        })
+        .collect();
 
     crate::sessions::sort_in_place(&mut recordings);
 
