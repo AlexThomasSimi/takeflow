@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use takeflow_core::{
     diagnostics_text, effective_template, group_by_app, group_into_sessions, journal_path, load_journal_from, load_settings, load_undo_from, preset_for,
-    preview_plan, probe_status, read_library, recover_from, rename_ready_entries, rename_with_plan, save_preset, save_settings, save_undo_to, undo_last_rename,
+    preview_plan, probe_status, read_library, recover_from, rename_ready_entries, retarget_entry, save_preset, save_settings, save_undo_to, undo_last_rename,
     undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress,
     ScanResult, Session, Settings, SettingsPatch, UndoRecord,
 };
@@ -51,6 +51,18 @@ pub enum RenameScope {
     All,
 }
 
+/// A blocked take getting a name of its own: what core is asked to accept, what
+/// has been typed so far, and why the last answer was refused.
+pub struct RetargetDraft {
+    pub path: String,
+    pub from: String,
+    pub base: String,
+    pub error: Option<String>,
+    /// Whether the field still has to take focus, which it does on the frame the
+    /// row was clicked.
+    pub focus: bool,
+}
+
 /// The confirm/result dialog, driven by the plan core just built for this scope.
 pub struct RenameFlow {
     pub scope: RenameScope,
@@ -58,6 +70,7 @@ pub struct RenameFlow {
     pub error: Option<String>,
     pub running: bool,
     pub report: Option<RenameReport>,
+    pub retarget: Option<RetargetDraft>,
 }
 
 impl RenameFlow {
@@ -562,7 +575,65 @@ impl Library {
             Err(error) => (None, Some(error)),
         };
 
-        self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None });
+        self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None, retarget: None });
+    }
+
+    /// Opens the name field on a blocked take. It starts on the name the template
+    /// wanted — the one that was taken — with the reason it was blocked above it.
+    pub fn begin_retarget(&mut self, path: &str) {
+        let Some(flow) = self.rename.as_mut() else {
+            return;
+        };
+        if flow.running || flow.retarget.as_ref().is_some_and(|draft| draft.path == path) {
+            return;
+        }
+        let Some(plan) = flow.plan.as_ref() else {
+            return;
+        };
+        let Some(entry) = plan.entries.iter().find(|entry| entry.path == path) else {
+            return;
+        };
+        let base = entry.to.strip_suffix(entry.ext.as_str()).unwrap_or(&entry.to).to_string();
+        flow.retarget = Some(RetargetDraft { path: path.to_string(), from: entry.from.clone(), base, error: None, focus: true });
+    }
+
+    /// Hands the typed name to core, which checks it against the folder and the
+    /// rest of the plan; a refused name leaves the take blocked and says why.
+    pub fn apply_retarget(&mut self) {
+        let Some(flow) = self.rename.as_mut() else {
+            return;
+        };
+        if flow.running {
+            return;
+        }
+        let Some((path, base)) = flow.retarget.as_ref().map(|draft| (draft.path.clone(), draft.base.clone())) else {
+            return;
+        };
+        let Some(plan) = flow.plan.as_mut() else {
+            return;
+        };
+        let outcome = retarget_entry(plan, &path, &base);
+        match outcome {
+            Ok(()) => flow.retarget = None,
+            Err(error) => {
+                if let Some(draft) = flow.retarget.as_mut() {
+                    draft.error = Some(error);
+                }
+            }
+        }
+    }
+
+    pub fn cancel_retarget(&mut self) {
+        if let Some(flow) = self.rename.as_mut() {
+            if !flow.running {
+                flow.retarget = None;
+            }
+        }
+    }
+
+    /// The name being typed for a blocked take, for the dialog's field.
+    pub fn rename_draft(&mut self) -> Option<&mut RetargetDraft> {
+        self.rename.as_mut().and_then(|flow| flow.retarget.as_mut())
     }
 
     pub fn confirm_rename(&mut self) {
@@ -575,16 +646,15 @@ impl Library {
         let Some(folder) = self.folder.clone() else {
             return;
         };
-        let scope = flow.scope;
-        // With conflicts in the plan, the dialog is applied exactly as reviewed:
-        // the takes whose names are free move, the rest keep the names they have.
-        let ready_plan = flow.plan.clone().filter(|plan| plan.conflicts > 0);
-        let selection: Vec<String> = self.selected.iter().cloned().collect();
+        // The plan is applied exactly as reviewed, never rebuilt: the takes whose
+        // names are free move, the rest keep the names they have, and a name typed
+        // for a blocked take is the name that lands. Rebuilding a conflict-free
+        // plan here would silently drop those typed names.
+        let Some(plan) = flow.plan.clone() else {
+            return;
+        };
 
         self.commit_template();
-        let records = self.recordings.clone();
-        let template = effective_template(&self.settings, Some(folder.as_str())).to_string();
-        let (numbering, gap) = (self.numbering, self.gap);
 
         if let Some(flow) = self.rename.as_mut() {
             flow.running = true;
@@ -593,18 +663,7 @@ impl Library {
         let (sender, receiver) = channel();
         self.rename_rx = Some(receiver);
         std::thread::spawn(move || {
-            let outcome = match ready_plan {
-                Some(plan) => rename_ready_entries(Path::new(&folder), &plan, true).map(|report| (plan, report)),
-                None => {
-                    let only_paths = match scope {
-                        RenameScope::Selected => Some(selection),
-                        RenameScope::All => None,
-                    };
-                    let options = PlanOptions { template: &template, numbering, gap_minutes: gap, only_paths };
-                    rename_with_plan(Path::new(&folder), &records, &options, true)
-                }
-            };
-            let _ = sender.send(outcome);
+            let _ = sender.send(rename_ready_entries(Path::new(&folder), &plan, true).map(|report| (plan, report)));
         });
     }
 

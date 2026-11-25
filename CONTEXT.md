@@ -33,7 +33,7 @@ export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
 - Debug build of the app: ~40 s first time, ~9 s incremental.
-- `cargo test --workspace --all-targets`: 124 tests, ~5 s once compiled.
+- `cargo test --workspace --all-targets`: 132 tests, ~5 s once compiled.
 - Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
   binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
 - ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
@@ -140,8 +140,9 @@ any hand-edited or truncated config loses the folder without a word.
 - Symlinked folders are not followed; unreadable subfolders are skipped silently.
 - Two same-named takes in one folder sort by exact name, then path.
 - A downloader resetting mtime still defeats capture-time recovery.
-- Conflict rows list up to six blocked takes plus "and N more…"; the ready takes
-  are shown in the library's NEW NAME column, not in the dialog.
+- A conflict review lists every blocked take and scrolls past six rows; the ready
+  takes are shown in the library's NEW NAME column, not in the dialog. Clicking a
+  blocked row opens a name field — core decides whether the name can be used.
 - `%APPDATA%\Takeflow` on this machine also holds ~17 MB of Chromium leftovers
   (`GPUCache`, `DevToolsActivePort`, `DIPS`) from an older webview build. Not
   this binary's doing; safe to delete.
@@ -166,14 +167,16 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 124 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
-journal, the boot recovery card and the Windows path-length preflight) is local
-and not pushed, and the probe cache below is uncommitted. `origin` still has
+Version 0.2.3, 132 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
+journal, the boot recovery card and the Windows path-length preflight),
+`f202ea6` (the probe cache) and the two commits after them — the data the cache
+stores and per-take naming in the conflict review — are local and not pushed.
+`origin` still has
 `3f23d83`, so the portable zip in `packaging/windows/`, rebuilt on 2026-11-24
 from that commit, carries the GL switch and the visual fixes but none of the
 newer safety work.
-Backlog order agreed so far: per-take choices in the conflict review, watched
-folder offering a plan (never renaming on its own), then scan performance.
+Backlog order: a watched folder offering a plan (never renaming on its own), then
+scan performance.
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,
@@ -183,6 +186,13 @@ names back, gated like undo (every file found, no original name taken).
 `model::path_is_too_long` makes a target at or past Windows' 260-unit path limit
 an `Invalid` conflict in the plan instead of a failure during the run. Both are
 covered in `tests/rename_safety.rs`.
+
+Added 2026-11-24: a conflict review takes choices per take. Clicking a blocked row
+opens a name field; `plan::retarget_entry` keeps the take's extension and accepts
+the typed name only if Windows allows it, the full path fits, nothing on disk has
+it and no other entry of the plan wants it. A refused name leaves the take
+blocked and says why; an accepted one becomes part of the reviewed plan, which
+`rename_ready_entries` then applies. Covered in `tests/rename_safety.rs`.
 
 Added 2026-11-24 for scan speed: `probe_cache.rs` keeps each probe's answer in
 `probe-cache.json` beside the settings, keyed by size and modification stamp

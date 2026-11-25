@@ -305,6 +305,24 @@ pub fn checkbox_at(ui: &mut Ui, rect: Rect, checked: bool, indeterminate: bool, 
     response.clicked()
 }
 
+/// `input[type=text]`: a single-line field in the same glass as the cards.
+pub fn input(ui: &mut Ui, value: &mut String) -> egui::Response {
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(4, 8, 14, 184);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, white(26));
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, accent(140));
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0, accent(140));
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(9);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(9);
+        visuals.widgets.active.corner_radius = CornerRadius::same(9);
+        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(143, 225, 255, 70);
+
+        ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(9, 7)).font(egui::TextStyle::Monospace))
+    })
+    .inner
+}
+
 /// The radio buttons under the name template.
 pub fn radio(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let font = FontId::proportional(11.5);
@@ -371,6 +389,25 @@ pub fn code_block(ui: &mut Ui, text: &str) {
     });
 }
 
+/// A sentence wrapped at its spaces. A word is only cut when it is wider than
+/// the line on its own, so a long path still stays inside the panel while
+/// ordinary prose never ends up split mid-word.
+fn sentence(painter: &Painter, text: &str, font: FontId, color: Color32, line_height: f32, max_width: f32) -> std::sync::Arc<egui::Galley> {
+    let max_width = max_width.max(1.0);
+    let layout = |break_anywhere| {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(text, 0.0, egui::TextFormat { font_id: font.clone(), color, line_height: Some(line_height), ..Default::default() });
+        job.wrap = egui::text::TextWrapping { max_width, max_rows: usize::MAX, break_anywhere, overflow_character: None };
+        painter.layout_job(job)
+    };
+    let galley = layout(false);
+    if galley.size().x > max_width + 0.5 {
+        layout(true)
+    } else {
+        galley
+    }
+}
+
 /// A `.banner` for preview errors and scan failures.
 pub fn banner(ui: &mut Ui, title: &str, detail: &str, tone: Color32) {
     banner_action(ui, title, detail, tone, None, false);
@@ -384,10 +421,7 @@ pub fn banner_action(ui: &mut Ui, title: &str, detail: &str, tone: Color32, acti
     let pad = 12.0;
     let detail_font = FontId::proportional(11.0);
     let action_room = action.map(|_| 90.0).unwrap_or(0.0);
-    let mut job = egui::text::LayoutJob::default();
-    job.append(detail, 0.0, egui::TextFormat { font_id: detail_font.clone(), color: MUTED, line_height: Some(15.0), ..Default::default() });
-    job.wrap = egui::text::TextWrapping { max_width: width - pad * 2.0 - action_room, max_rows: usize::MAX, break_anywhere: true, overflow_character: None };
-    let detail_galley = ui.painter().layout_job(job);
+    let detail_galley = sentence(ui.painter(), detail, detail_font, MUTED, 15.0, width - pad * 2.0 - action_room);
 
     let title_galley = ui.painter().layout_no_wrap(title.to_owned(), FontId::proportional(11.5), tone);
     let height = pad + title_galley.size().y + 1.0 + detail_galley.size().y + pad;

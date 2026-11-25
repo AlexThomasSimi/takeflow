@@ -58,7 +58,11 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    conflicts up front: target already exists, two clips mapping to the same
    target, an empty rendered name, a name that is invalid on Windows, or a full
    path at or past Windows' 260-unit limit (`model::path_is_too_long`, which
-   counts the folder as well as the name).
+   counts the folder as well as the name). A reviewed plan can then be corrected
+   one take at a time: `retarget_entry` gives a blocked take a name the user
+   typed, keeps the take's own extension, and applies the same rules — legal on
+   Windows, fits the folder, free on disk, and not claimed by another entry —
+   before the name is accepted into the plan.
 6. **Rename** (`rename.rs`) applies a confirmed plan, checks that every source
    still exists, and moves files through temporary names. Two entry points use
    it. `rename_with_plan` refuses the whole folder while any conflict exists,
@@ -103,5 +107,5 @@ cannot construct a rename that the core has not already planned.
 
 `crates/takeflow-core/tests/` covers naming, scanning, session grouping,
 settings and rename safety (conflicts, duplicates, missing sources, partial
-application). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
+application, per-take names). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
 shapes. `cargo test --workspace --all-targets` is the only entry point.

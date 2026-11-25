@@ -5,7 +5,7 @@
 //! The automation card is collapsed by default and shows the client config for
 //! `takeflow-mcp`, the server that ships beside this executable.
 
-use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Ui};
 use takeflow_core::{NumberingScope, GAP_CHOICES};
 
 use crate::format;
@@ -366,20 +366,7 @@ fn footer(ui: &mut Ui, backdrop: &str) {
 
 /// `.template-input`, with the same dark field and accent focus ring.
 fn template_input(ui: &mut Ui, value: &mut String) -> egui::Response {
-    ui.scope(|ui| {
-        let visuals = ui.visuals_mut();
-        visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(4, 8, 14, 184);
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, theme::white(26));
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, theme::accent(140));
-        visuals.widgets.active.bg_stroke = Stroke::new(1.0, theme::accent(140));
-        visuals.widgets.inactive.corner_radius = CornerRadius::same(9);
-        visuals.widgets.hovered.corner_radius = CornerRadius::same(9);
-        visuals.widgets.active.corner_radius = CornerRadius::same(9);
-        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(143, 225, 255, 70);
-
-        ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(9, 7)).font(egui::TextStyle::Monospace))
-    })
-    .inner
+    theme::input(ui, value)
 }
 
 fn pick_folder() -> Option<String> {

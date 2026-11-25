@@ -19,14 +19,15 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 * `takeflow-mcp`: scan, plan and rename over stdio for agent workflows.
 * Conflict review in the preview dialog: every take whose new name is taken is
   listed with the reason and left alone, while the free ones are renamed.
+* Per-take choices in that review: a blocked take can be given a name of its
+  own — checked against the folder and the rest of the plan — and then moves
+  with the others.
 * Windows portable build, release and test builds.
 
 ## Next
 
 * Session titles from a sidecar or a marker in the recording, where OBS wrote
   one.
-* Per-take choices in the conflict review: rename just this one, or point it at
-  a different name.
 
 ## Later, if it earns its place
 

@@ -4,12 +4,13 @@
 //! `performRename` and the modal renderer) so both windows say the same things.
 //! The dialog never decides anything itself: the plan comes from
 //! `takeflow-core::preview_plan`, the rename from `takeflow-core::rename_with_plan`,
-//! and the conflict rules stay where their tests are.
+//! and the conflict rules stay where their tests are — including whether a take
+//! the template blocked can take a name the user types for it.
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Rect, RichText, Sense, Shadow, Stroke, Ui};
 use takeflow_core::{preview_recovery, PlanConflict, PlanEntry, RenameReport};
 
-use crate::state::{Library, RenameScope};
+use crate::state::{Library, RenameScope, RetargetDraft};
 use crate::theme;
 
 const WIDTH: f32 = 540.0;
@@ -18,6 +19,10 @@ enum Action {
     None,
     Confirm,
     Dismiss,
+    /// Start naming one blocked take, by its path.
+    Retarget(String),
+    ApplyRetarget,
+    CancelRetarget,
 }
 
 struct Row {
@@ -26,6 +31,10 @@ struct Row {
     conflict: bool,
     /// Why this take cannot move, shown under the names in the conflict review.
     reason: Option<String>,
+    /// The take behind this row, when it can be given a name of its own.
+    path: Option<String>,
+    /// The row whose new name is being typed.
+    editing: bool,
 }
 
 struct View {
@@ -59,10 +68,13 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect) {
         .inner;
 
     if matches!(action, Action::None) {
+        // While a name is being typed, the keys belong to that field: Enter uses
+        // the name and Escape stops naming, instead of renaming or closing.
+        let naming = library.rename.as_ref().is_some_and(|flow| flow.retarget.is_some());
         let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
         if escape {
-            action = Action::Dismiss;
-        } else if enter {
+            action = if naming { Action::CancelRetarget } else { Action::Dismiss };
+        } else if enter && !naming {
             let finished = library.rename.as_ref().is_some_and(|flow| flow.report.is_some() || flow.error.is_some());
             action = if finished { Action::Dismiss } else { Action::Confirm };
         }
@@ -71,13 +83,16 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect) {
     match action {
         Action::Confirm => library.confirm_rename(),
         Action::Dismiss => library.dismiss_rename(),
+        Action::Retarget(path) => library.begin_retarget(&path),
+        Action::ApplyRetarget => library.apply_retarget(),
+        Action::CancelRetarget => library.cancel_retarget(),
         Action::None => {}
     }
 }
 
 fn card(ui: &mut Ui, library: &mut Library) -> Action {
     let view = view(library);
-    render(ui, &view)
+    render(ui, &view, library.rename_draft())
 }
 
 /// The undo card: same frame and rows as the rename dialog, over the pairs the
@@ -95,7 +110,7 @@ pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect) {
     let mut action = egui::Area::new(Id::unique("undo-card"))
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .show(ctx, |ui| render(ui, &undo_view(library)))
+        .show(ctx, |ui| render(ui, &undo_view(library), None))
         .inner;
 
     if matches!(action, Action::None) {
@@ -110,7 +125,7 @@ pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect) {
     match action {
         Action::Confirm => library.confirm_undo(),
         Action::Dismiss => library.dismiss_undo(),
-        Action::None => {}
+        _ => {}
     }
 }
 
@@ -129,7 +144,7 @@ pub fn show_recover(ctx: &egui::Context, library: &mut Library, screen: Rect) {
     let mut action = egui::Area::new(Id::unique("recover-card"))
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .show(ctx, |ui| render(ui, &recovery_view(library)))
+        .show(ctx, |ui| render(ui, &recovery_view(library), None))
         .inner;
 
     if matches!(action, Action::None) {
@@ -144,7 +159,7 @@ pub fn show_recover(ctx: &egui::Context, library: &mut Library, screen: Rect) {
     match action {
         Action::Confirm => library.confirm_recover(),
         Action::Dismiss => library.dismiss_recover(),
-        Action::None => {}
+        _ => {}
     }
 }
 
@@ -156,7 +171,11 @@ fn recovery_view(library: &Library) -> View {
     let preview = preview_recovery(journal);
     let (rows, more, banner, confirm, note) = match &preview {
         Ok(pairs) => {
-            let rows: Vec<Row> = pairs.iter().take(5).map(|pair| Row { from: pair.from.clone(), to: pair.to.clone(), conflict: false, reason: None }).collect();
+            let rows: Vec<Row> = pairs
+                .iter()
+                .take(5)
+                .map(|pair| Row { from: pair.from.clone(), to: pair.to.clone(), conflict: false, reason: None, path: None, editing: false })
+                .collect();
             let more = if pairs.len() > 5 { Some(format!("and {} more…", pairs.len() - 5)) } else { None };
             (
                 rows,
@@ -194,7 +213,12 @@ fn undo_view(library: &Library) -> View {
     let count = record.pairs.len();
     let folder = std::path::Path::new(&record.folder).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
 
-    let rows = record.pairs.iter().take(5).map(|pair| Row { from: pair.to.clone(), to: pair.from.clone(), conflict: false, reason: None }).collect();
+    let rows = record
+        .pairs
+        .iter()
+        .take(5)
+        .map(|pair| Row { from: pair.to.clone(), to: pair.from.clone(), conflict: false, reason: None, path: None, editing: false })
+        .collect();
     let more = if count > 5 { Some(format!("and {} more…", count - 5)) } else { None };
 
     View {
@@ -211,7 +235,7 @@ fn undo_view(library: &Library) -> View {
     }
 }
 
-fn render(ui: &mut Ui, view: &View) -> Action {
+fn render(ui: &mut Ui, view: &View, draft: Option<&mut RetargetDraft>) -> Action {
     let mut action = Action::None;
 
     ui.set_width(WIDTH);
@@ -237,14 +261,57 @@ fn render(ui: &mut Ui, view: &View) -> Action {
 
             if !view.rows.is_empty() {
                 ui.add_space(12.0);
-                for row in &view.rows {
-                    entry_row(ui, inner, row);
+                // Every blocked take is listed, so a long review scrolls rather
+                // than hiding takes that could be named.
+                let picked = if view.rows.len() > 7 {
+                    // Seven rows exactly, so a list that is not scrolled yet ends on
+                    // a whole row instead of a half-drawn one, and the bar that says
+                    // there is more stays visible without hovering it first.
+                    egui::ScrollArea::vertical()
+                        .id_salt("review-rows")
+                        .max_height(7.0 * 34.0)
+                        .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| rows(ui, &view.rows))
+                        .inner
+                } else {
+                    rows(ui, &view.rows)
+                };
+                if let Some(next) = picked {
+                    action = next;
                 }
                 if let Some(more) = view.more.as_ref() {
                     let (rect, _) = ui.allocate_exact_size(vec2(inner, 20.0), Sense::hover());
                     let galley = theme::single_line(ui.painter(), more, FontId::monospace(10.5), theme::FAINT, inner);
                     ui.painter().galley(pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, theme::FAINT);
                 }
+            }
+
+            if let Some(draft) = draft {
+                ui.add_space(10.0);
+                theme::paragraph(ui, &format!("New name for {}", draft.from), FontId::proportional(10.5), theme::MUTED, 15.0);
+                ui.add_space(6.0);
+                let response = theme::input(ui, &mut draft.base);
+                if draft.focus {
+                    response.request_focus();
+                    draft.focus = false;
+                }
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                    action = Action::ApplyRetarget;
+                }
+                if let Some(error) = draft.error.as_ref() {
+                    ui.add_space(6.0);
+                    theme::paragraph(ui, error, FontId::proportional(10.5), theme::BAD, 15.0);
+                }
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(vec2(inner, 26.0), Layout::left_to_right(Align::Center), |ui| {
+                    if theme::button(ui, "Use this name", theme::Kind::Primary, true, true) {
+                        action = Action::ApplyRetarget;
+                    }
+                    if theme::button(ui, "Leave it", theme::Kind::Ghost, true, true) {
+                        action = Action::CancelRetarget;
+                    }
+                });
             }
 
             ui.add_space(12.0);
@@ -269,10 +336,30 @@ fn render(ui: &mut Ui, view: &View) -> Action {
     action
 }
 
-fn entry_row(ui: &mut Ui, width: f32, row: &Row) {
+/// Draws the review rows, returning the take the user clicked to name.
+fn rows(ui: &mut Ui, rows: &[Row]) -> Option<Action> {
+    let width = ui.available_width();
+    let mut picked = None;
+    for row in rows {
+        if entry_row(ui, width, row) {
+            picked = row.path.clone().map(Action::Retarget);
+        }
+    }
+    picked
+}
+
+fn entry_row(ui: &mut Ui, width: f32, row: &Row) -> bool {
     // A reviewed conflict carries its reason on a second line, which is what the
     // dialog was missing when it only said "blocked".
-    let (rect, _) = ui.allocate_exact_size(vec2(width, if row.reason.is_some() { 34.0 } else { 20.0 }), Sense::hover());
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(width, if row.reason.is_some() { 34.0 } else { 20.0 }), if row.path.is_some() { Sense::click() } else { Sense::hover() });
+
+    // A blocked row is a control: hovering and the one being typed say so.
+    if row.editing || (row.path.is_some() && response.hovered()) {
+        let alpha = if row.editing { 26 } else { 12 };
+        ui.painter().rect_filled(rect.expand2(vec2(5.0, 2.0)), CornerRadius::same(6), Color32::from_white_alpha(alpha));
+    }
+
     let painter = ui.painter().with_clip_rect(rect);
 
     let arrow = "→";
@@ -292,6 +379,8 @@ fn entry_row(ui: &mut Ui, width: f32, row: &Row) {
         let reason = theme::single_line(&painter, reason, FontId::proportional(10.0), theme::FAINT, width);
         painter.galley(pos2(rect.left(), top + from.size().y + 3.0), reason, theme::FAINT);
     }
+
+    row.path.is_some() && response.clicked()
 }
 
 fn view(library: &Library) -> View {
@@ -351,10 +440,10 @@ fn view(library: &Library) -> View {
         // the library behind the dialog, which is where they are read from.
         let detail = if actionable > 0 {
             format!(
-                "Takeflow will not overwrite a file, so the takes below stay put. The other {actionable} still move, to the names in the library's NEW NAME column."
+                "Takeflow will not overwrite a file, so the takes below stay put. The other {actionable} still move, to the names in the library's NEW NAME column. Click a blocked take to give it a name of its own."
             )
         } else {
-            "Nothing can move with this template yet. Change it, or clear what is in the way, then open the preview again.".to_string()
+            "Nothing can move with this template yet. Change it, clear what is in the way, or click a take below to give it a name of its own.".to_string()
         };
         Some((headline, detail, theme::WARN))
     } else if nothing {
@@ -366,18 +455,31 @@ fn view(library: &Library) -> View {
     let rows: Vec<Row> = if blocked {
         blocked_entries
             .iter()
-            .take(6)
-            .map(|entry| Row { from: entry.from.clone(), to: entry.to.clone(), conflict: true, reason: entry.detail.clone() })
+            .map(|entry| Row {
+                from: entry.from.clone(),
+                to: entry.to.clone(),
+                conflict: true,
+                reason: entry.detail.clone(),
+                // Naming stays open until the rename starts.
+                path: (!flow.running).then(|| entry.path.clone()),
+                editing: flow.retarget.as_ref().is_some_and(|draft| draft.path == entry.path),
+            })
             .collect()
     } else {
         entries
             .iter()
             .take(5)
-            .map(|entry| Row { from: entry.from.clone(), to: entry.to.clone(), conflict: entry.conflict != PlanConflict::None, reason: None })
+            .map(|entry| Row {
+                from: entry.from.clone(),
+                to: entry.to.clone(),
+                conflict: entry.conflict != PlanConflict::None,
+                reason: None,
+                path: None,
+                editing: false,
+            })
             .collect()
     };
-    let listed = if blocked { blocked_entries.len() } else { entries.len() };
-    let more = if listed > rows.len() { Some(format!("and {} more…", listed - rows.len())) } else { None };
+    let more = if !blocked && entries.len() > rows.len() { Some(format!("and {} more…", entries.len() - rows.len())) } else { None };
 
     let confirm_label = if flow.running {
         "Renaming…".to_string()
@@ -389,6 +491,8 @@ fn view(library: &Library) -> View {
         format!("Rename the {actionable} ready")
     };
 
+    let note = if blocked { format!("Click a blocked take to give it a name of its own. {safety}") } else { safety.to_string() };
+
     View {
         title,
         sub,
@@ -397,7 +501,7 @@ fn view(library: &Library) -> View {
         more,
         confirm: (confirm_label, !flow.running && actionable > 0),
         cancel: Some(("Cancel".to_string(), !flow.running)),
-        note: safety.to_string(),
+        note,
         finished: false,
     }
 }
@@ -415,7 +519,11 @@ fn result_view(report: &RenameReport) -> View {
         title: format!("{} renamed · {failed} failed", report.renamed.len()),
         sub: format!("Finished in {} ms · original names are preserved for anything that failed.", report.duration_ms),
         banner: Some(banner),
-        rows: report.failed.iter().map(|failure| Row { from: failure.file_name.clone(), to: failure.error.clone(), conflict: true, reason: None }).collect(),
+        rows: report
+            .failed
+            .iter()
+            .map(|failure| Row { from: failure.file_name.clone(), to: failure.error.clone(), conflict: true, reason: None, path: None, editing: false })
+            .collect(),
         more: None,
         confirm: ("Done".to_string(), true),
         cancel: None,

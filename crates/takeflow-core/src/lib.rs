@@ -21,8 +21,7 @@ pub use journal::{
 };
 pub use model::*;
 pub use naming::{build_plan, render_template, sanitize_base_name, PreviewOptions, TemplateContext};
-pub use plan::{preview_plan, rename_ready_entries, rename_with_plan, PlanOptions};
-pub use probe_cache::{cache_path, CachedProbe, ProbeCache, CACHE_FILE, MAX_ENTRIES};
+pub use plan::{preview_plan, rename_ready_entries, rename_with_plan, retarget_entry, PlanOptions};
 pub use rename::apply_rename_plan;
 pub use scan::{capture_time_ms, probe_recordings, read_library, recording_start_ms, refine_capture_times, relative_folder, scan_folder, ScanOptions};
 pub use sessions::{group_into_sessions, sort_recordings, SESSION_GROUPING};

@@ -3,9 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use takeflow_core::{
-    apply_rename_plan, build_plan, load_journal_from, load_undo_from, preview_recovery, recover_from, rename_ready_entries, rename_with_plan, save_journal_to,
-    save_undo_to, scan_folder, undo_from, JournalEntry, NumberingScope, PlanConflict, PlanEntry, PlanOptions, PreviewOptions, Recording, RenamePlan,
-    RenameReport, ScanOptions,
+    apply_rename_plan, build_plan, load_journal_from, load_undo_from, preview_recovery, recover_from, rename_ready_entries, rename_with_plan, retarget_entry,
+    save_journal_to, save_undo_to, scan_folder, undo_from, JournalEntry, NumberingScope, PlanConflict, PlanEntry, PlanOptions, PreviewOptions, Recording,
+    RenamePlan, RenameReport, ScanOptions,
 };
 
 fn temp_dir() -> tempfile::TempDir {
@@ -754,4 +754,119 @@ fn a_target_past_the_windows_path_limit_is_refused_at_apply_time() {
     assert_eq!(names(dir), vec!["a.mp4"]);
     assert_eq!(read(dir, "a.mp4"), "A");
     assert!(leftovers(dir).is_empty());
+}
+
+#[test]
+fn a_blocked_take_can_be_named_and_then_moves_with_the_rest() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "b.mp4", "B");
+    write(dir, "taken.mp4", "TAKEN");
+
+    let mut plan = plan_for(dir, vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4"), video_entry(dir, "b.mp4", "2 - 60fps.mp4")]);
+    assert_eq!(plan.conflicts, 1);
+
+    let path = dir.join("a.mp4").to_string_lossy().to_string();
+    retarget_entry(&mut plan, &path, "1 - 60fps").expect("a free name for the blocked take");
+
+    assert_eq!(plan.entries[0].to, "1 - 60fps.mp4");
+    assert_eq!(plan.entries[0].conflict, PlanConflict::None);
+    assert_eq!(plan.conflicts, 0);
+
+    let report = rename_ready_entries(dir, &plan, true).expect("rename as reviewed");
+    assert_eq!(report.renamed.len(), 2);
+    assert_eq!(names(dir), vec!["1 - 60fps.mp4", "2 - 60fps.mp4", "taken.mp4"]);
+    assert_eq!(read(dir, "1 - 60fps.mp4"), "A");
+    assert_eq!(read(dir, "taken.mp4"), "TAKEN");
+    assert!(leftovers(dir).is_empty());
+}
+
+#[test]
+fn a_name_another_file_holds_is_refused_and_nothing_changes() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "taken.mp4", "TAKEN");
+
+    let mut plan = plan_for(dir, vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4")]);
+    let before = plan.clone();
+    let path = dir.join("a.mp4").to_string_lossy().to_string();
+
+    let error = retarget_entry(&mut plan, &path, "taken").expect_err("taken.mp4 is on disk");
+
+    assert!(error.contains("already exists"), "{error}");
+    assert_eq!(plan, before);
+}
+
+#[test]
+fn a_name_another_take_already_wants_is_refused() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+
+    let mut plan = plan_for(dir, vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4"), video_entry(dir, "b.mp4", "keep.mp4")]);
+    let path = dir.join("a.mp4").to_string_lossy().to_string();
+
+    let error = retarget_entry(&mut plan, &path, "keep").expect_err("b.mp4 is planned for that name");
+
+    assert!(error.contains("already b.mp4's new name"), "{error}");
+    assert_eq!(plan.entries[0].conflict, PlanConflict::Exists);
+}
+
+#[test]
+fn a_name_windows_cannot_take_is_refused() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "taken.mp4", "TAKEN");
+
+    let mut plan = plan_for(dir, vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4")]);
+    let path = dir.join("a.mp4").to_string_lossy().to_string();
+
+    let error = retarget_entry(&mut plan, &path, "bad/name").expect_err("a slash");
+    assert!(error.contains("Windows does not allow"), "{error}");
+
+    let error = retarget_entry(&mut plan, &path, "   ").expect_err("an empty name");
+    assert!(error.contains("cannot be empty"), "{error}");
+
+    assert_eq!(plan.entries[0].conflict, PlanConflict::Exists);
+}
+
+#[test]
+fn a_typed_name_keeps_the_takes_own_extension() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "taken.mp4", "TAKEN");
+
+    let mut plan = plan_for(dir, vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4")]);
+    let path = dir.join("a.mp4").to_string_lossy().to_string();
+
+    // Typing the extension back in must not leave `clip.mp4.mp4` behind.
+    retarget_entry(&mut plan, &path, "clip.mp4").expect("extension typed back in");
+    assert_eq!(plan.entries[0].to, "clip.mp4");
+
+    retarget_entry(&mut plan, &path, "clip").expect("no extension typed");
+    assert_eq!(plan.entries[0].to, "clip.mp4");
+
+    // Naming a take what it is already called is not a rename.
+    retarget_entry(&mut plan, &path, "a").expect("the name it has");
+    assert_eq!(plan.entries[0].conflict, PlanConflict::Unchanged);
+    assert_eq!(plan.conflicts, 0);
+}
+
+#[test]
+fn a_take_outside_the_preview_cannot_be_named() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "taken.mp4", "TAKEN");
+
+    let mut plan = plan_for(dir, vec![entry(dir, "a.mp4", "taken.mp4", PlanConflict::Exists, ".mp4")]);
+    let ghost = dir.join("ghost.mp4").to_string_lossy().to_string();
+
+    let error = retarget_entry(&mut plan, &ghost, "whatever").expect_err("not in the plan");
+
+    assert!(error.contains("not in this preview"), "{error}");
 }
