@@ -33,7 +33,7 @@ export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
 - Debug build of the app: ~40 s first time, ~9 s incremental.
-- `cargo test --workspace --all-targets`: 132 tests, ~5 s once compiled.
+- `cargo test --workspace --all-targets`: 150 tests, ~5 s once compiled.
 - Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
   binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
 - ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
@@ -102,16 +102,18 @@ Start-Sleep -Seconds 10; $p.Refresh(); $p.WorkingSet64/1MB; Stop-Process -Id $p.
 To measure with a folder loaded, point `TAKEFLOW_CONFIG_DIR` at a scratch dir
 holding `config.json`. Two traps, both real:
 
-1. **`Settings` has no per-field default.** A `config.json` missing
-   `ffprobePath` (or any other field) fails to parse, `load_settings` silently
-   falls back to defaults, and the app opens with no folder. Write every field:
+1. **A broken `config.json` is reported, not repaired.** Missing fields fall back
+   per field now, and a file that cannot be read at all shows a banner and is
+   never written over — but the app still opens on defaults, so a scratch
+   folder needs a config the app can parse:
    `{"folder":...,"gapMinutes":15,"nameTemplate":"{n} - {fps}fps","numbering":"global","ffprobePath":null,"presets":{}}`.
 2. **Backslash escaping.** Bash heredocs writing Windows paths produce `\U`
    escapes and invalid JSON. Use forward slashes in the JSON (`Path` accepts
    them) and validate with `Get-Content -Raw | ConvertFrom-Json`.
 
-A silent settings fallback is a genuine product wart worth fixing at some point:
-any hand-edited or truncated config loses the folder without a word.
+A config that needs one character fixed stays on disk until it is fixed: the
+banner names the path, Reload retries the read, and `save_to` will not replace it
+with defaults. Do not "helpfully" rewrite that file.
 
 ## Core behaviour worth holding in your head
 
@@ -134,6 +136,11 @@ any hand-edited or truncated config loses the folder without a word.
 - Settings are JSON in `%APPDATA%\Takeflow\config.json`; per-folder name presets
   are keyed by `folder_key`, and `effective_template` is the single resolver used
   by preview, rename and MCP.
+- A `config.json` that cannot be read is reported in the window and never
+  written over: `load_settings_checked` returns the file's error beside default
+  settings, `save_to` refuses while the file is unreadable, and a *missing*
+  field falls back on its own (`#[serde(default)]` on `Settings`) instead of
+  failing the whole file.
 - While a folder is open, `watch.rs` lists it every two seconds (paths, sizes and
   stamps only — no `ffprobe`) and compares that against the scan it was seeded
   with. A take that is new, or whose size or stamp changed, is offered once it has
@@ -151,7 +158,10 @@ any hand-edited or truncated config loses the folder without a word.
   ready takes are shown in the library's NEW NAME column, not in the dialog.
   Clicking a blocked row opens a name field — core decides whether the name can
   be used — and a take given its own name keeps its row, so the name can be
-  changed again without closing the review.
+  changed again without closing the review. The field opens on the first free
+  variant of the template's name (`plan::free_variant`: the name, then ` (2)`,
+  ` (3)`, skipping what the folder or the rest of the plan claims), so the usual
+  collision is one click.
 - `%APPDATA%\Takeflow` on this machine also holds ~17 MB of Chromium leftovers
   (`GPUCache`, `DevToolsActivePort`, `DIPS`) from an older webview build. Not
   this binary's doing; safe to delete.
@@ -176,15 +186,17 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 140 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
+Version 0.2.3, 150 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
 journal, the boot recovery card and the Windows path-length preflight),
-`f202ea6` (the probe cache) and the two commits after them — the data the cache
-stores and per-take naming in the conflict review — are local and not pushed.
+`f202ea6` (the probe cache) and the four commits after them — the cache's data,
+per-take naming in the conflict review, the folder watch, and settings that
+survive a bad file — are local and not pushed.
 `origin` still has
 `3f23d83`, so the portable zip in `packaging/windows/`, rebuilt on 2026-11-24
 from that commit, carries the GL switch and the visual fixes but none of the
 newer safety work.
-Backlog order: scan performance, then session titles from a sidecar.
+Backlog order: scan performance (draw the list from stamps, probe behind it),
+then noticing removals in the watched folder, then session titles from a sidecar.
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,
@@ -231,3 +243,15 @@ library shows a banner counting them, and its Preview button rescans and opens
 the rename review on all takes. Watching can only offer a plan: there is no code
 path from it to a rename, and the banner says nothing has been renamed. Covered
 in `tests/watch.rs`.
+
+Added 2026-11-25: a settings file Takeflow cannot read is no longer a silent
+reset. `settings.rs` gained `load_settings_checked`/`load_checked_from`, which
+return the parse error beside default settings; the library keeps it, the window
+shows a banner naming the path with a Reload button, and `save_to` refuses to
+write while the file is unreadable, so a config that needs one character fixed
+is never replaced by a default set. Missing fields fall back per field instead
+of failing the whole file. In the same pass, clicking a blocked take pre-fills
+the first free variant of its template name (`plan::free_variant`: the name,
+then ` (2)`, ` (3)`, skipping what the folder or the rest of the plan claims),
+so the usual collision is one click; the typed name still goes through
+`retarget_entry`. Covered in `tests/settings.rs` and `tests/rename_safety.rs`.

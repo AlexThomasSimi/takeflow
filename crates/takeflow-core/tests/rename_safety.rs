@@ -3,9 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use takeflow_core::{
-    apply_rename_plan, build_plan, load_journal_from, load_undo_from, preview_recovery, recover_from, rename_ready_entries, rename_with_plan, retarget_entry,
-    save_journal_to, save_undo_to, scan_folder, undo_from, JournalEntry, NumberingScope, PlanConflict, PlanEntry, PlanOptions, PreviewOptions, Recording,
-    RenamePlan, RenameReport, ScanOptions,
+    apply_rename_plan, build_plan, free_variant, load_journal_from, load_undo_from, preview_recovery, recover_from, rename_ready_entries, rename_with_plan,
+    retarget_entry, save_journal_to, save_undo_to, scan_folder, undo_from, JournalEntry, NumberingScope, PlanConflict, PlanEntry, PlanOptions, PreviewOptions,
+    Recording, RenamePlan, RenameReport, ScanOptions,
 };
 
 fn temp_dir() -> tempfile::TempDir {
@@ -43,6 +43,10 @@ fn plan_for(dir: &Path, entries: Vec<PlanEntry>) -> RenamePlan {
         conflicts,
         generated_at_ms: 0,
     }
+}
+
+fn path_of(dir: &Path, name: &str) -> String {
+    dir.join(name).to_string_lossy().to_string()
 }
 
 fn names(dir: &Path) -> Vec<String> {
@@ -869,4 +873,65 @@ fn a_take_outside_the_preview_cannot_be_named() {
     let error = retarget_entry(&mut plan, &ghost, "whatever").expect_err("not in the plan");
 
     assert!(error.contains("not in this preview"), "{error}");
+}
+
+#[test]
+fn a_blocked_take_is_offered_the_first_free_variant_of_its_name() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "Game - take 1.mp4", "already here");
+
+    let plan = plan_for(dir, vec![entry(dir, "a.mp4", "Game - take 1.mp4", PlanConflict::Exists, ".mp4")]);
+
+    assert_eq!(free_variant(&plan, &path_of(dir, "a.mp4")).expect("suggest"), "Game - take 1 (2)");
+}
+
+#[test]
+fn a_suggested_name_is_not_one_the_rest_of_the_plan_claims() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "b.mp4", "B");
+
+    let plan = plan_for(dir, vec![video_entry(dir, "a.mp4", "take 1.mp4"), video_entry(dir, "b.mp4", "take 1.mp4")]);
+
+    assert_eq!(free_variant(&plan, &path_of(dir, "a.mp4")).expect("suggest"), "take 1 (2)");
+}
+
+#[test]
+fn a_free_take_is_offered_the_name_it_would_get() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+
+    let plan = plan_for(dir, vec![video_entry(dir, "a.mp4", "clip 2.mp4")]);
+
+    assert_eq!(free_variant(&plan, &path_of(dir, "a.mp4")).expect("suggest"), "clip 2");
+}
+
+#[test]
+fn a_variant_steps_past_names_the_folder_holds_in_any_case() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mp4", "A");
+    write(dir, "TAKE 1.MP4", "taken");
+    write(dir, "Take 1 (2).MP4", "taken too");
+
+    let plan = plan_for(dir, vec![entry(dir, "a.mp4", "take 1.mp4", PlanConflict::Exists, ".mp4")]);
+
+    assert_eq!(free_variant(&plan, &path_of(dir, "a.mp4")).expect("suggest"), "take 1 (3)");
+}
+
+#[test]
+fn a_suggestion_keeps_the_takes_own_extension_out_of_the_name() {
+    let temp = temp_dir();
+    let dir = temp.path();
+    write(dir, "a.mkv", "A");
+    write(dir, "clip.mkv", "taken");
+
+    let plan = plan_for(dir, vec![entry(dir, "a.mkv", "clip.mkv", PlanConflict::Exists, ".mkv")]);
+    let suggestion = free_variant(&plan, &path_of(dir, "a.mkv")).expect("suggest");
+
+    assert_eq!(suggestion, "clip (2)");
+    assert!(!suggestion.ends_with(".mkv"), "the dialog adds the extension, so the suggestion must not");
 }

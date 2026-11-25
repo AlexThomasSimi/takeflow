@@ -14,10 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    diagnostics_text, effective_template, group_by_app, group_into_sessions, journal_path, list_takes, load_journal_from, load_settings, load_undo_from,
-    now_ms, preset_for, preview_plan, probe_status, read_library, recover_from, rename_ready_entries, retarget_entry, save_preset, save_settings, save_undo_to,
-    settled_new_takes, stamps_of, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording,
-    RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
+    diagnostics_text, effective_template, free_variant, group_by_app, group_into_sessions, journal_path, list_takes, load_journal_from, load_settings_checked,
+    load_undo_from, now_ms, preset_for, preview_plan, probe_status, read_library, recover_from, rename_ready_entries, retarget_entry, save_preset,
+    save_settings, save_undo_to, settled_new_takes, stamps_of, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict, PlanOptions,
+    ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
 };
 
 enum ScanMessage {
@@ -109,6 +109,9 @@ impl RenameFlow {
 
 pub struct Library {
     pub settings: Settings,
+    /// Why the settings file could not be read, when it exists but is unusable.
+    /// The window shows it and offers to reload; the file is never written over.
+    pub config_problem: Option<String>,
     pub probe: ProbeStatus,
     pub folder: Option<String>,
     pub recordings: Vec<Recording>,
@@ -165,7 +168,8 @@ pub struct Library {
 
 impl Library {
     pub fn new() -> Self {
-        let settings = load_settings();
+        let loaded = load_settings_checked();
+        let settings = loaded.settings;
         let probe = probe_status(settings.ffprobe_path.as_deref());
         Self {
             folder: settings.folder.clone(),
@@ -176,6 +180,7 @@ impl Library {
             numbering: settings.numbering,
             probe,
             settings,
+            config_problem: loaded.problem,
             recordings: Vec::new(),
             skipped: 0,
             sessions: Vec::new(),
@@ -475,6 +480,44 @@ impl Library {
         }
     }
 
+    /// Re-reads `config.json` after the file has been fixed. While it still
+    /// cannot be read nothing changes, so the banner stays and the file is still
+    /// left alone.
+    pub fn reload_config(&mut self) {
+        let loaded = load_settings_checked();
+        if let Some(problem) = loaded.problem {
+            self.config_problem = Some(problem);
+            self.toast = Some(Toast::new("config.json still cannot be read.", true));
+            return;
+        }
+
+        self.config_problem = None;
+        self.settings = loaded.settings;
+        self.gap = self.settings.gap_minutes;
+        self.numbering = self.settings.numbering;
+        self.probe = probe_status(self.settings.ffprobe_path.as_deref());
+        self.folder = self.settings.folder.clone();
+        self.template = effective_template(&self.settings, self.folder.as_deref()).to_string();
+        self.template_dirty = false;
+        self.editing_global = false;
+        self.selected.clear();
+        self.rename = None;
+        self.report = None;
+        self.report_is_undo = false;
+        self.stop_watch();
+        if self.folder.is_none() {
+            self.recordings.clear();
+            self.sessions.clear();
+            self.apps.clear();
+            self.skipped = 0;
+            self.plan = None;
+            self.plan_error = None;
+        } else {
+            self.start_scan();
+        }
+        self.toast = Some(Toast::new("Settings reloaded.", false));
+    }
+
     pub fn set_folder(&mut self, path: String) {
         self.persist(SettingsPatch { folder: Some(path.clone()), ..Default::default() });
         self.folder = Some(path.clone());
@@ -681,8 +724,10 @@ impl Library {
         self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None, retarget: None, named: Vec::new() });
     }
 
-    /// Opens the name field on a blocked take. It starts on the name the template
-    /// wanted — the one that was taken — with the reason it was blocked above it.
+    /// Opens the name field on a blocked take. It starts on the first free name
+    /// at or after the one the template wanted — the name itself when it is free,
+    /// then ` (2)`, ` (3)` — with the reason it was blocked above it, so the
+    /// common collision is one click rather than typing.
     pub fn begin_retarget(&mut self, path: &str) {
         let Some(flow) = self.rename.as_mut() else {
             return;
@@ -696,7 +741,10 @@ impl Library {
         let Some(entry) = plan.entries.iter().find(|entry| entry.path == path) else {
             return;
         };
-        let base = entry.to.strip_suffix(entry.ext.as_str()).unwrap_or(&entry.to).to_string();
+        // Core suggests the name; the field stays editable, and `retarget_entry`
+        // re-checks whatever lands in it before the plan takes it.
+        let wanted = entry.to.strip_suffix(entry.ext.as_str()).unwrap_or(&entry.to).to_string();
+        let base = free_variant(plan, path).unwrap_or(wanted);
         flow.retarget = Some(RetargetDraft { path: path.to_string(), from: entry.from.clone(), base, error: None, focus: true });
     }
 

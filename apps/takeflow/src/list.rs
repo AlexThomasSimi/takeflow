@@ -15,6 +15,18 @@ use crate::theme;
 pub fn show(ui: &mut Ui, library: &mut Library) {
     head(ui, library);
     toolbar(ui, library);
+    if let Some(problem) = library.config_problem.clone() {
+        // Settings that could not be read are not a blank slate: say so, and keep
+        // the file so it can be fixed instead of being written over.
+        let detail = format!(
+            "{} could not be read: {problem}. Takeflow opened on its defaults and will not write over that file — fix or move it, then reload.",
+            takeflow_core::config_path().display()
+        );
+        ui.add_space(6.0);
+        if theme::banner_action(ui, "Settings could not be loaded", &detail, theme::BAD, Some("Reload"), true) {
+            library.reload_config();
+        }
+    }
     if let Some(error) = library.plan_error.clone() {
         ui.add_space(6.0);
         theme::banner(ui, "Preview unavailable", &error, theme::BAD);

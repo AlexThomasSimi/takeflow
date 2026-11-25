@@ -1,4 +1,8 @@
-use takeflow_core::settings::{apply_patch, effective_template, folder_key, load_from, normalize, preset_for, save_to, with_preset, SettingsPatch};
+use std::fs;
+
+use takeflow_core::settings::{
+    apply_patch, effective_template, folder_key, load_checked_from, load_from, normalize, preset_for, save_to, with_preset, SettingsPatch,
+};
 use takeflow_core::{NumberingScope, Settings};
 
 fn custom() -> Settings {
@@ -42,6 +46,61 @@ fn an_invalid_gap_or_template_is_ignored_by_a_patch() {
     let patched = apply_patch(custom(), SettingsPatch { gap_minutes: Some(7), name_template: Some("no token".to_string()), ..Default::default() });
     assert_eq!(patched.gap_minutes, 30);
     assert_eq!(patched.name_template, "{session}.{n} - {fps}fps");
+}
+
+#[test]
+fn a_config_takeflow_cannot_read_is_reported_instead_of_silently_reset() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    fs::write(&path, "{\"folder\": \"C:/clips\", ").expect("write");
+
+    let loaded = load_checked_from(&path);
+    assert!(loaded.problem.is_some(), "a broken settings file has to be visible to the window");
+    assert_eq!(loaded.settings, Settings::default(), "the app still runs, but it says so");
+}
+
+#[test]
+fn a_folder_takeflow_has_never_saved_is_not_a_problem() {
+    let temp = tempfile::tempdir().expect("temp dir");
+
+    let loaded = load_checked_from(&temp.path().join("config.json"));
+    assert_eq!(loaded.problem, None);
+    assert_eq!(loaded.settings, Settings::default());
+}
+
+#[test]
+fn a_config_that_omits_fields_keeps_the_defaults_for_them() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    fs::write(&path, "{\"folder\": \"C:/clips\"}").expect("write");
+
+    let loaded = load_checked_from(&path);
+    assert_eq!(loaded.problem, None);
+    assert_eq!(loaded.settings.folder.as_deref(), Some("C:/clips"));
+    assert_eq!(loaded.settings.gap_minutes, 15);
+    assert_eq!(loaded.settings.name_template, "{n} - {fps}fps");
+}
+
+#[test]
+fn a_config_that_cannot_be_read_is_never_written_over() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    let broken = "{\"folder\": \"C:/clips\", }";
+    fs::write(&path, broken).expect("write");
+
+    let error = save_to(&path, &custom()).expect_err("a broken file has to be left alone");
+    assert!(error.contains("left untouched"), "{error}");
+    assert_eq!(fs::read_to_string(&path).expect("read back"), broken, "the bytes are still there to be fixed");
+}
+
+#[test]
+fn a_config_that_reads_is_still_replaced() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    save_to(&path, &Settings::default()).expect("first save");
+    save_to(&path, &custom()).expect("second save");
+
+    assert_eq!(load_from(&path).expect("load"), custom());
 }
 
 #[test]

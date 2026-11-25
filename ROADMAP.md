@@ -24,6 +24,10 @@ useful, and anything here can be dropped if it makes the safe path less safe.
   with the others.
 * A watched folder: new or changed takes are noticed while the app is open and
   offered as a plan — rescan and review — with no rename without confirmation.
+* A blocked take is offered the first free variant of its name, so the usual
+  collision is one click in the review.
+* Settings survive a bad `config.json`: an unreadable file is reported and never
+  overwritten, and missing fields fall back instead of losing the folder.
 * Windows portable build, release and test builds.
 
 ## Next

@@ -116,7 +116,10 @@ pub struct NamePreset {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+// A field this build does not know about falls back to its default instead of
+// making the whole file unreadable: settings outlive the binary that wrote them,
+// and a missing key must never cost the user their folder.
+#[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     pub folder: Option<String>,
     pub gap_minutes: u32,

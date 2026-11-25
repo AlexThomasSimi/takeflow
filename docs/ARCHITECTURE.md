@@ -64,6 +64,9 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    Windows, fits the folder, free on disk, and not claimed by another entry —
    before the name is accepted into the plan. The take keeps its row in the
    review afterwards, so a name can be corrected without starting over.
+   `free_variant` supplies the suggestion the field opens on — the same name,
+   then ` (2)`, ` (3)`, skipping what the folder or the plan already claims —
+   and is only a suggestion: `retarget_entry` still decides whether it is used.
 6. **Rename** (`rename.rs`) applies a confirmed plan, checks that every source
    still exists, and moves files through temporary names. Two entry points use
    it. `rename_with_plan` refuses the whole folder while any conflict exists,
@@ -104,6 +107,14 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    `nameTemplate` argument is the only thing that overrides it. With a folder
    open, the sidebar's "Edit global" switch sends edits to the global template
    while that folder keeps its own preset.
+
+   A file that cannot be read is reported and left alone: `load_settings_checked`
+   returns the parse error beside default settings so the window can say what
+   happened, and `save_to` refuses to write while the file on disk is
+   unreadable, because replacing it would destroy settings that may only need
+   one character fixed. A missing field is not a broken file — `Settings`
+   defaults each field on its own — so an older or hand-shortened config keeps
+   every value it does hold.
 
 ## Why the split matters
 

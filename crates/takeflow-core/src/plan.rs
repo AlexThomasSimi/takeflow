@@ -161,6 +161,49 @@ pub fn retarget_entry(plan: &mut RenamePlan, path: &str, base: &str) -> Result<(
     Ok(())
 }
 
+/// The first name at or after the one the template wanted that nothing else
+/// claims: the name itself, then ` (2)`, ` (3)` and so on. This is the suggestion
+/// the review opens on when a blocked take is clicked, so the common collision —
+/// a take landing on a name the folder already holds — is one click instead of
+/// typing. It suggests only: the name still goes through `retarget_entry`, which
+/// re-checks it, and nothing moves without the dialog's confirmation.
+pub fn free_variant(plan: &RenamePlan, path: &str) -> Result<String, String> {
+    let Some(folder) = plan.folder.clone() else {
+        return Err("The plan does not name a folder.".to_string());
+    };
+    let entry = plan.entries.iter().find(|entry| entry.path == path).ok_or_else(|| "That take is not in this preview.".to_string())?;
+    let directory = Path::new(&entry.path).parent().map(Path::to_path_buf).unwrap_or_default();
+    if !directory.starts_with(&folder) {
+        return Err("Rename plan does not match the selected folder.".to_string());
+    }
+
+    let base = entry.to.strip_suffix(entry.ext.as_str()).unwrap_or(&entry.to);
+    let taken: Vec<String> = std::fs::read_dir(&directory)
+        .map_err(|error| format!("could not read {}: {error}", directory.display()))?
+        .flatten()
+        .map(|file| file.file_name().to_string_lossy().to_lowercase())
+        .collect();
+    let claimed: Vec<String> = plan
+        .entries
+        .iter()
+        .filter(|other| other.path != entry.path && Path::new(&other.path).parent() == Some(directory.as_path()))
+        .map(|other| other.to.to_lowercase())
+        .collect();
+    // The take's own current name is not in its own way: a case-only change is
+    // the same file, which is also how `retarget_entry` reads it.
+    let own = entry.from.to_lowercase();
+
+    for suffix in 1..=99 {
+        let candidate = if suffix == 1 { base.to_string() } else { format!("{base} ({suffix})") };
+        let key = format!("{candidate}{}", entry.ext).to_lowercase();
+        if (key != own && taken.contains(&key)) || claimed.contains(&key) || path_is_too_long(&directory.join(format!("{candidate}{}", entry.ext))) {
+            continue;
+        }
+        return Ok(candidate);
+    }
+    Err("Every variant of that name is taken.".to_string())
+}
+
 /// The name without the take's extension, so typing `clip.mkv` back in does not
 /// leave the take called `clip.mkv.mkv`.
 fn strip_extension<'a>(name: &'a str, ext: &str) -> &'a str {

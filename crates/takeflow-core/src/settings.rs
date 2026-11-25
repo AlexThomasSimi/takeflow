@@ -148,13 +148,45 @@ pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {
     normalize(settings)
 }
 
+fn read_settings(path: &Path) -> Result<Settings, String> {
+    let raw = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    serde_json::from_str::<Settings>(&raw).map(normalize).map_err(|error| error.to_string())
+}
+
 pub fn load_from(path: &Path) -> Option<Settings> {
-    let raw = fs::read_to_string(path).ok()?;
-    let parsed: Settings = serde_json::from_str(&raw).ok()?;
-    Some(normalize(parsed))
+    read_settings(path).ok()
+}
+
+/// A settings file as the app found it. `problem` is set only when a file is
+/// there but cannot be used, which the window has to say out loud: opening on
+/// defaults in silence looks exactly like settings that were never saved.
+pub struct LoadedSettings {
+    pub settings: Settings,
+    pub problem: Option<String>,
+}
+
+pub fn load_checked_from(path: &Path) -> LoadedSettings {
+    // No file at all is a first run, not a fault.
+    if !path.exists() {
+        return LoadedSettings { settings: Settings::default(), problem: None };
+    }
+    match read_settings(path) {
+        Ok(settings) => LoadedSettings { settings, problem: None },
+        Err(problem) => LoadedSettings { settings: Settings::default(), problem: Some(problem) },
+    }
+}
+
+pub fn load_settings_checked() -> LoadedSettings {
+    load_checked_from(&config_path())
 }
 
 pub fn save_to(path: &Path, settings: &Settings) -> Result<(), String> {
+    // A file Takeflow could not read is left exactly as it is. Writing over it
+    // would replace settings that may only need one character fixed with a whole
+    // set of defaults, and nothing would be left to recover them from.
+    if load_checked_from(path).problem.is_some() {
+        return Err(format!("{} could not be read, so it was left untouched. Fix or move it, then reopen Takeflow.", path.display()));
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
@@ -165,7 +197,7 @@ pub fn save_to(path: &Path, settings: &Settings) -> Result<(), String> {
 }
 
 pub fn load_settings() -> Settings {
-    load_from(&config_path()).unwrap_or_default()
+    load_settings_checked().settings
 }
 
 pub fn save_settings(patch: SettingsPatch) -> Result<Settings, String> {

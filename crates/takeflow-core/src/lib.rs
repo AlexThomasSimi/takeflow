@@ -22,13 +22,13 @@ pub use journal::{
 };
 pub use model::*;
 pub use naming::{build_plan, render_template, sanitize_base_name, PreviewOptions, TemplateContext};
-pub use plan::{preview_plan, rename_ready_entries, rename_with_plan, retarget_entry, PlanOptions};
+pub use plan::{free_variant, preview_plan, rename_ready_entries, rename_with_plan, retarget_entry, PlanOptions};
 pub use rename::apply_rename_plan;
 pub use scan::{capture_time_ms, probe_recordings, read_library, recording_start_ms, refine_capture_times, relative_folder, scan_folder, ScanOptions};
 pub use sessions::{group_into_sessions, sort_recordings, SESSION_GROUPING};
 pub use settings::{
-    apply_patch, config_dir, config_path, effective_template, folder_key, load_from, load_settings, preset_for, save_preset, save_settings, save_to,
-    with_preset, SettingsPatch,
+    apply_patch, config_dir, config_path, effective_template, folder_key, load_checked_from, load_from, load_settings, load_settings_checked, preset_for,
+    save_preset, save_settings, save_to, with_preset, LoadedSettings, SettingsPatch,
 };
 pub use undo::{clear_undo_at, load_undo_from, save_undo_to, undo_from, undo_last_rename, undo_path, UndoRecord, UNDO_FILE};
 pub use watch::{list_takes, now_ms, settled_new_takes, stamps_of, TakeStamp, SETTLE_MS};
