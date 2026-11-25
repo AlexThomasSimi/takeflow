@@ -4,9 +4,16 @@
 //! The cache is keyed by the file's size and modification stamp rather than its
 //! path. A rename changes neither — it changes the name — so renaming a whole
 //! folder costs no probes at all, while a take that was written to, replaced or
-//! truncated gets a new stamp and is read again. An entry is handed out once per
-//! scan and then put back under the file's current name, so two takes that happen
-//! to look alike cannot share one answer.
+//! truncated gets a new stamp or a new length and is read again. An entry is
+//! handed out once per scan and then put back under the file's current name, so
+//! two takes that happen to look alike cannot share one answer.
+//!
+//! Nothing here can be stale for a take that was written normally: a recorder
+//! finishing a file, a trim, a copy taken a moment ago and a re-encode all move
+//! the stamp or the length. Only a file replaced by one with the same byte count
+//! *and* the same stamp left on it — a tool copying the original stamps over the
+//! new content — would keep the old answer, which is the price of not hashing a
+//! gigabyte per scan.
 //!
 //! Everything here is an optimization: an unreadable, stale or unwritable cache
 //! falls back to probing, and a scan never fails because of it.
@@ -23,7 +30,7 @@ pub const CACHE_FILE: &str = "probe-cache.json";
 
 /// Bumped when the stored shape changes, so an older file is dropped rather than
 /// misread.
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
 /// Enough for the largest folder the planner accepts, with room for a library
 /// that has been renamed across several folders.
@@ -39,14 +46,27 @@ pub struct CachedProbe {
     pub size_bytes: u64,
     pub modified_at_ms: i64,
     pub media: MediaInfo,
-    pub probed_at_ms: i64,
+    /// When this entry was last confirmed against the file. A cache hit is saved
+    /// back under its take's current name, so a take still in the folder keeps
+    /// moving ahead of entries whose files are gone.
+    pub kept_at_ms: i64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// The stored shape, as it is read.
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CacheFile {
     version: u32,
     entries: Vec<CachedProbe>,
+}
+
+/// The stored shape as it is written: the entries are borrowed rather than
+/// cloned, so saving a full cache does not copy every answer.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheFileOut<'a> {
+    version: u32,
+    entries: &'a [CachedProbe],
 }
 
 /// The metadata earlier scans read, ready to answer for the files that still look
@@ -104,13 +124,20 @@ impl ProbeCache {
 
     /// Keeps an answer for next time, under the name the file has now.
     pub fn remember(&mut self, recording: &Recording, media: MediaInfo) {
+        // Whatever an earlier scan said about this path is out of date now,
+        // whether or not the new answer is worth keeping.
         self.entries.retain(|entry| entry.path != recording.path);
+        // A take with no modification stamp could never be matched again, so
+        // keeping it would spend an entry that no scan can use.
+        if recording.modified_at_ms <= 0 {
+            return;
+        }
         self.entries.push(CachedProbe {
             path: recording.path.clone(),
             size_bytes: recording.size_bytes,
             modified_at_ms: recording.modified_at_ms,
             media,
-            probed_at_ms: chrono::Utc::now().timestamp_millis(),
+            kept_at_ms: chrono::Utc::now().timestamp_millis(),
         });
         self.trim();
     }
@@ -121,7 +148,7 @@ impl ProbeCache {
         if self.entries.len() <= MAX_ENTRIES {
             return;
         }
-        self.entries.sort_by_key(|entry| entry.probed_at_ms);
+        self.entries.sort_by_key(|entry| entry.kept_at_ms);
         let excess = self.entries.len() - MAX_ENTRIES;
         self.entries.drain(..excess);
     }
@@ -140,7 +167,7 @@ impl ProbeCache {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let file = CacheFile { version: CACHE_VERSION, entries: self.entries.clone() };
+        let file = CacheFileOut { version: CACHE_VERSION, entries: &self.entries };
         let json = serde_json::to_string(&file).map_err(|error| error.to_string())?;
         let temp = path.with_extension(format!("{}.tmp", std::process::id()));
         fs::write(&temp, json).map_err(|error| error.to_string())?;
@@ -218,6 +245,35 @@ mod tests {
     }
 
     #[test]
+    fn an_updated_take_replaces_the_answer_for_its_path() {
+        let mut cache = ProbeCache::default();
+        let before = take("a.mkv", 2048, 1_000);
+        cache.remember(&before, media(66.5));
+        assert_eq!(cache.take(&before), Some(media(66.5)));
+
+        // The same take, trimmed: one entry for the path, not two.
+        let mut after = before.clone();
+        after.size_bytes = 1024;
+        after.modified_at_ms = 2_000;
+        cache.remember(&after, media(30.0));
+
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.take(&before), None);
+        assert_eq!(cache.take(&after), Some(media(30.0)));
+    }
+
+    #[test]
+    fn a_take_without_a_stamp_is_not_kept() {
+        let mut cache = ProbeCache::default();
+        let unstamped = take("a.mkv", 2048, 0);
+        cache.remember(&unstamped, media(66.5));
+
+        // No stamp can never match, so the entry would only be dead weight.
+        assert!(cache.is_empty());
+        assert_eq!(cache.take(&unstamped), None);
+    }
+
+    #[test]
     fn a_saved_cache_is_read_back_and_a_stale_version_is_dropped() {
         let temp = tempfile::tempdir().expect("temp dir");
         let path = temp.path().join(CACHE_FILE);
@@ -237,7 +293,7 @@ mod tests {
                 "sizeBytes": 2048,
                 "modifiedAtMs": 1000,
                 "media": {"durationSec": 66.5},
-                "probedAtMs": 1000
+                "keptAtMs": 1000
             }]
         });
         fs::write(&path, stale.to_string()).expect("write stale");
