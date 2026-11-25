@@ -4,9 +4,9 @@
 //! sizes and stamps — no `ffprobe`, no rename) against the folder as the last
 //! scan saw it, and the window offers a fresh plan. Nothing here moves a file.
 //!
-//! A take is only offered once it has stopped being written: OBS writes a
-//! recording for its whole length, so a growing file would otherwise be planned
-//! with the length it happened to have at that moment.
+//! A take is only offered once it has stopped being written: a recorder writes its
+//! file for the whole length of the recording, so a growing file would otherwise
+//! be planned with the length it happened to have at that moment.
 
 use std::collections::BTreeSet;
 use std::path::Path;

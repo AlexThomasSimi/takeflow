@@ -114,7 +114,7 @@ pub fn single_line(painter: &Painter, text: &str, font: FontId, color: Color32, 
 
 /// One line ellipsised in the middle, so the end of a long name survives.
 ///
-/// OBS and Replay names share a long prefix (`Replay 2026-11-18 …`), so cutting
+/// Recorder names such as `Replay 2026-11-18 …` share a long prefix, so cutting
 /// the tail left four rows reading exactly the same. The tail is what tells them
 /// apart; the head says which recorder and day.
 pub fn middle_line(painter: &Painter, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {

@@ -256,6 +256,34 @@ fn empty_input_produces_an_empty_plan() {
 }
 
 #[test]
+fn the_title_token_keeps_a_carried_title() {
+    let mut take = plain("recording.mp4", 0);
+    take.title = Some("Ranked grind".to_string());
+    let planned = plan(&[take], "{title} - {n}", NumberingScope::Global);
+    assert_eq!(planned.entries[0].to, "Ranked grind - 1.mp4");
+}
+
+#[test]
+fn the_title_token_falls_back_to_the_current_name() {
+    let planned = plan(&[plain("Holiday part 1.mp4", 0)], "{title} ({n})", NumberingScope::Global);
+    assert_eq!(planned.entries[0].to, "Holiday part 1 (1).mp4");
+
+    // A blank sidecar line is no more a title than a missing one.
+    let mut blank = plain("clip.mkv", 0);
+    blank.title = Some("   ".to_string());
+    let planned = plan(&[blank], "{title} ({n})", NumberingScope::Global);
+    assert_eq!(planned.entries[0].to, "clip (1).mkv");
+}
+
+#[test]
+fn a_carried_title_is_sanitised_like_any_other_name() {
+    let mut take = plain("recording.mp4", 0);
+    take.title = Some("A/B: C".to_string());
+    let planned = plan(&[take], "{title} {n}", NumberingScope::Global);
+    assert_eq!(planned.entries[0].to, "A-B- C 1.mp4");
+}
+
+#[test]
 fn every_entry_keeps_its_source_path_and_name() {
     let source = plain("OBS 2025-11-14.mp4", 0);
     let plan = plan(std::slice::from_ref(&source), "{n} - {fps}fps", NumberingScope::Global);

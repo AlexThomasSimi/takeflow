@@ -4,8 +4,8 @@
 //! container title tag if the recorder wrote one, and the recorder's own file
 //! name; both are read here. Recorders that put the window title in the name —
 //! ShadowPlay, Medal, Outplayed and most others — give a usable game name, while
-//! OBS's default `2026-11-22 12-19-34.mp4` carries nothing, and those takes fall
-//! into the unidentified group rather than being guessed at.
+//! a recorder's numbered default `2026-11-22 12-19-34.mp4` carries nothing, and
+//! those takes fall into the unidentified group rather than being guessed at.
 
 use std::collections::BTreeMap;
 

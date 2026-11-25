@@ -9,7 +9,7 @@ Last updated: 2026-11-25, version 0.2.3, branch `rust-ui`.
 
 ## What this is
 
-Takeflow: a native Windows app that organizes OBS recordings — scan a folder,
+Takeflow: a native Windows app that organizes recordings from any recorder — scan a folder,
 group clips into sessions by capture time, propose names, rename safely. Pure
 Rust workspace. The window is egui on wgpu; no webview, no HTML/CSS/JS, no
 frontend build, no server, no network, no telemetry, no updater, no account.
@@ -152,10 +152,15 @@ with defaults. Do not "helpfully" rewrite that file.
   line of `<take>.txt` (`scan::sidecar_title`, read on the scan thread) or the
   container's title tag, in that order, trimmed and cut at 80 characters. With
   neither it stays "Session N".
+- `{title}` in a name template renders that same title, falling back to the
+  file's current stem when the take carries none, so an ordinary video folder
+  keeps its names (`{title} - {n}`). It is a one-time pass: after a rename the
+  new name is what the fallback reads. `{n}` is still required by the window and
+  the MCP server, so uniqueness stays with the counter.
 - While a folder is open, `watch.rs` lists it every two seconds (paths, sizes and
   stamps only — no `ffprobe`) and compares that against the scan it was seeded
   with. A take that is new, or whose size or stamp changed, is offered once it has
-  not been written to for five seconds, so a take OBS is still recording is never
+  not been written to for five seconds, so a take a recorder is still writing is never
   planned with a half-written length. The window shows a "new or changed takes"
   banner whose button rescans and opens the review; nothing renames until the
   dialog is confirmed. The same poll reports takes that left the folder, but only

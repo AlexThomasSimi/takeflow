@@ -5,10 +5,10 @@
 <h1 align="center">Takeflow</h1>
 
 <p align="center">
-  <b>Recording organization; a native, offline organizer for OBS recordings.</b><br>
-  Point it at a capture folder and it reads the clips, groups them into sessions, proposes a clean<br>
-  naming scheme and renames them safely. 100% Rust: the core, the window and the MCP server, with no
-  webview and no frontend build.
+  <b>Recording organization; a native, offline organizer for recordings from any recorder.</b><br>
+  Point it at a capture folder — OBS, ShadowPlay, Medal, Outplayed or another recorder — and it reads<br>
+  the clips, groups them into sessions, proposes a clean naming scheme and renames them safely.<br>
+  100% Rust: the core, the window and the MCP server, with no webview and no frontend build.
 </p>
 
 <p align="center">
@@ -20,9 +20,9 @@
   <img alt="Status: 0.2.3" src="https://img.shields.io/badge/status-0.2.3-2ea043?style=flat-square">
 </p>
 
-![The Takeflow window: two sessions of OBS takes, each row showing the original file name, date created, resolution, frame rate, length and the proposed new name](docs/images/library.jpg)
+![The Takeflow window: two sessions of takes, each row showing the original file name, date created, resolution, frame rate, length and the proposed new name](docs/images/library.jpg)
 
-_One folder, six OBS takes, grouped into two sessions — with the names it proposes on the right._
+_One folder, six takes, grouped into two sessions — with the names it proposes on the right._
 
 ## What it does
 
@@ -42,7 +42,11 @@ the first file moves, and renames go through temporary names so nothing is overw
 edited, moved or deleted.
 
 Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{duration}`,
-`{resolution}`, `{fps}`, `{codec}`, `{app}`, numbered across the folder or restarting per session.
+`{resolution}`, `{fps}`, `{codec}`, `{app}`, `{title}`, numbered across the folder or restarting per
+session. `{title}` is the title a take carries in its container or in a `<take>.txt` beside it, and
+falls back to the name the file already has — so an ordinary folder of videos can keep its names
+while still being tidied. Treat it as a one-time pass: once a take is renamed, its new name becomes
+the fallback title.
 
 ## Under the hood
 
@@ -58,8 +62,9 @@ Names come from a template: `{date}`, `{time}`, `{session}`, `{n}`, `{nn}`, `{du
 - **Groups by game or app too.** When a clip carries the title it was recorded from — ShadowPlay,
   Medal and Outplayed put it in the file name, others in the container's title tag — Takeflow reads it
   and can group the whole folder by game instead of by session, with every take of that game together
-  no matter which day it was recorded. Files that carry neither, like OBS's numbered names, are
-  reported as unidentified rather than guessed at, and the sidebar says how many takes were named.
+  no matter which day it was recorded. Files that carry neither, such as a recorder's numbered
+  default, are reported as unidentified rather than guessed at, and the sidebar says how many takes
+  were named.
 - **Says which build it is.** The version is in the titlebar and in the sidebar's About card, which
   also copies a short diagnostics block — version, platform, the `ffprobe` that was resolved, and the
   template in effect — so a bug report can be specific without hunting through the app.
@@ -105,4 +110,4 @@ follows a folder from scan to renamed files.
 Dual licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Third-party
 material is listed in [`NOTICE`](NOTICE) and [`ATTRIBUTION.md`](ATTRIBUTION.md).
 
-<sub>Takeflow is an independent project and is not affiliated with, sponsored by or endorsed by OBS Studio or its contributors; OBS is named only to describe the recordings it organizes.</sub>
+<sub>Takeflow is an independent project and is not affiliated with, sponsored by or endorsed by OBS Studio or its contributors; OBS is named only as one of the recorders whose files it organizes.</sub>

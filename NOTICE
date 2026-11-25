@@ -23,4 +23,4 @@ at, one placed beside `takeflow.exe`, or one found on `PATH`; that copy remains
 under its own license, which you are responsible for when you redistribute it.
 
 Nothing in this repository is derived from OBS Studio source code. Takeflow
-reads the files OBS writes; it does not include or link OBS.
+reads the video files a recorder writes; it does not include or link OBS.

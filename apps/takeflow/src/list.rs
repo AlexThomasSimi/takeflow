@@ -218,7 +218,7 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
             )
         } else {
             (
-                "Start with your OBS folder".to_string(),
+                "Start with a recording folder".to_string(),
                 format!(
                     "Takeflow scans video files, reads their metadata with ffprobe and groups takes into {}. Your files stay exactly as they are.",
                     takeflow_core::SESSION_GROUPING
@@ -489,7 +489,7 @@ fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &m
     let action_top = rect.top() + 118.0 + title_height + 12.0 + body_height + 22.0;
     if let Some(label) = action {
         if theme::button_at(ui, pos2(center_x, action_top + 15.0), label, theme::Kind::Primary, false) {
-            if let Some(picked) = rfd::FileDialog::new().set_title("Choose your OBS recording folder").pick_folder() {
+            if let Some(picked) = rfd::FileDialog::new().set_title("Choose your recording folder").pick_folder() {
                 library.set_folder(picked.to_string_lossy().to_string());
             }
         }

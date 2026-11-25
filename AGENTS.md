@@ -4,7 +4,7 @@ Orientation for anyone — human or agent — changing this repository.
 
 ## What this is
 
-Takeflow is a native Windows app that organizes OBS recordings: scan a folder,
+Takeflow is a native Windows app that organizes recordings from any recorder: scan a folder,
 group clips into sessions, propose names, rename safely. It is a Rust workspace
 whose window is drawn with egui on wgpu — no webview, no HTML, no frontend build.
 

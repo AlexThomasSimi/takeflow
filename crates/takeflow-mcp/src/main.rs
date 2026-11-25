@@ -363,7 +363,7 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "takeflow_get_settings",
             "title": "Get Takeflow settings",
-            "description": "Read the configured OBS recording folder, session gap, name template and ffprobe status.",
+            "description": "Read the configured recording folder, session gap, name template and ffprobe status.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         }),
         json!({
@@ -376,9 +376,9 @@ fn tool_definitions() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "folder": { "type": "string", "description": "Absolute path to the OBS recording folder." },
+                    "folder": { "type": "string", "description": "Absolute path to the recordings folder." },
                     "gapMinutes": { "type": "number", "description": format!("Session gap in minutes: {}.", gap_choices_phrase()) },
-                    "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session} {app}" },
+                    "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session} {app} {title}" },
                     "numbering": { "type": "string", "enum": ["global", "session"] }
                 },
                 "additionalProperties": false
@@ -490,7 +490,7 @@ fn main() {
                     "protocolVersion": "2025-06-18",
                     "capabilities": { "tools": {} },
                     "serverInfo": { "name": "takeflow", "version": SERVER_VERSION },
-                    "instructions": "Takeflow organizes OBS recordings. Scanning and renaming never modify video contents. Always preview a rename with takeflow_preview_rename, show the user the resulting names, and only call takeflow_rename with confirm: true after they agree."
+                    "instructions": "Takeflow organizes recordings from any recorder — OBS, ShadowPlay, Medal, Outplayed and others. Scanning and renaming never modify video contents. Always preview a rename with takeflow_preview_rename, show the user the resulting names, and only call takeflow_rename with confirm: true after they agree."
                 }),
             )),
             "notifications/initialized" | "notifications/cancelled" => None,

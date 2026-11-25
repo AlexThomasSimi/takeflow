@@ -57,9 +57,12 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    `take4` are rejected, so a clip that carries neither is unidentified instead
    of mislabelled. Grouping is over the whole folder, so one game's takes from
    different days land in one group; the key ignores case and punctuation.
-4. **Naming** (`naming.rs`) renders the pattern: date, session index, clip index
-   within the session, optional title, original extension. It is pure — same
-   input, same output.
+4. **Naming** (`naming.rs`) renders the pattern: date, time, session index, clip
+   index within the session, media facts, the detected game or app, and `{title}`
+   — the take's container title tag or sidecar line, falling back to the name it
+   already carries, so a folder that is not a recorder's keeps its names. It is
+   pure — same input, same output — and every rendered name goes through
+   `sanitize_base_name` before it can touch a path.
 5. **Plan** (`plan.rs`) pairs every clip with its target name and detects
    conflicts up front: target already exists, two clips mapping to the same
    target, an empty rendered name, a name that is invalid on Windows, or a full

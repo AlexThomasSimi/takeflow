@@ -125,12 +125,25 @@ pub struct TemplateContext<'a> {
     pub recording: &'a Recording,
 }
 
+/// What `{title}` renders: the title the take carries — the first line of a
+/// `<take>.txt` sidecar or the container's own title tag — or, when it has
+/// neither, the name the file already has. That fallback is what makes the
+/// token useful outside a recorder's folder: an ordinary video rarely carries a
+/// title tag, and its current name is the only title there is.
+fn title_token(recording: &Recording) -> String {
+    if let Some(title) = recording.title.as_deref().map(str::trim).filter(|title| !title.is_empty()) {
+        return title.to_string();
+    }
+    Path::new(&recording.file_name).file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_else(|| recording.file_name.clone())
+}
+
 pub fn render_template(template: &str, context: &TemplateContext<'_>) -> String {
     let media = context.recording.media.as_ref();
     let app = context.recording.app.clone().unwrap_or_else(|| "unknown".to_string());
+    let title = title_token(context.recording);
     // `{game}` is the name people reach for first and `{app}` is the one earlier
     // templates were saved with; both render the detected game or app.
-    let replacements: [(&str, String); 11] = [
+    let replacements: [(&str, String); 12] = [
         ("{n}", context.n.to_string()),
         ("{nn}", format!("{:02}", context.n)),
         ("{fps}", format_fps(media.and_then(|info| info.fps))),
@@ -142,6 +155,8 @@ pub fn render_template(template: &str, context: &TemplateContext<'_>) -> String 
         ("{session}", context.session_number.to_string()),
         ("{app}", app.clone()),
         ("{game}", app),
+        // Last, so a title that itself contains a token stays literal.
+        ("{title}", title),
     ];
 
     let mut rendered = template.to_string();

@@ -29,5 +29,6 @@ In scope: the rename path (data loss, escaping the target folder, following
 symlinks or junctions out of the folder), the MCP server's request handling,
 and the boundary between the window's state and `takeflow-core`.
 
-Out of scope: vulnerabilities in `ffprobe` or in OBS itself, and anything that
-requires an attacker to already have write access to your recordings folder.
+Out of scope: vulnerabilities in `ffprobe` or in the recorder that wrote the
+files, and anything that requires an attacker to already have write access to
+your recordings folder.

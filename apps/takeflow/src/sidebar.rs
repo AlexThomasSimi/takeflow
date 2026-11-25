@@ -12,7 +12,7 @@ use crate::format;
 use crate::state::{Library, LibraryView};
 use crate::theme;
 
-const TOKENS: [&str; 10] = ["{n}", "{nn}", "{fps}", "{duration}", "{resolution}", "{codec}", "{date}", "{time}", "{session}", "{game}"];
+const TOKENS: [&str; 11] = ["{n}", "{nn}", "{fps}", "{duration}", "{resolution}", "{codec}", "{date}", "{time}", "{session}", "{title}", "{game}"];
 
 pub fn show(ui: &mut Ui, library: &mut Library, backdrop: &str) {
     // The sidebar is taller than the window at the default 1180x680. Egui's own
@@ -62,7 +62,7 @@ fn folder_card(ui: &mut Ui, library: &mut Library) {
         ui.add_space(8.0);
 
         let title = library.folder.as_deref().map(format::folder_label).unwrap_or_else(|| "Choose folder".to_string());
-        let path = library.folder.as_deref().map(format::native_path).unwrap_or_else(|| "Point Takeflow at your OBS recordings".to_string());
+        let path = library.folder.as_deref().map(format::native_path).unwrap_or_else(|| "Point Takeflow at a folder of recordings".to_string());
         if theme::folder_block(ui, &title, &path) {
             if let Some(picked) = pick_folder() {
                 library.set_folder(picked);
@@ -145,11 +145,11 @@ fn view_card(ui: &mut Ui, library: &mut Library) {
         let named: usize = library.apps.iter().filter(|group| !group.is_unknown()).map(|group| group.recordings.len()).sum();
         let text = if named > 0 {
             format!(
-                "{named} of {} takes name their game or app. Takeflow reads the clip's title tag, then the file name; OBS's numbered names carry neither.",
+                "{named} of {} takes name their game or app. Takeflow reads the clip's title tag, then the file name; a recorder's numbered default carries neither.",
                 library.recordings.len()
             )
         } else {
-            "Takeflow reads the game from the clip's title tag, then the file name. ShadowPlay, Medal and Outplayed names carry it; OBS's numbered names do not.".to_string()
+            "Takeflow reads the game from the clip's title tag, then the file name. ShadowPlay, Medal and Outplayed names carry it; a recorder's numbered default does not.".to_string()
         };
         theme::paragraph(ui, &text, FontId::proportional(11.0), theme::MUTED, 16.0);
     });
@@ -370,7 +370,7 @@ fn template_input(ui: &mut Ui, value: &mut String) -> egui::Response {
 }
 
 fn pick_folder() -> Option<String> {
-    rfd::FileDialog::new().set_title("Choose your OBS recording folder").pick_folder().map(|path| path.to_string_lossy().to_string())
+    rfd::FileDialog::new().set_title("Choose your recording folder").pick_folder().map(|path| path.to_string_lossy().to_string())
 }
 
 fn pick_ffprobe() -> Option<String> {

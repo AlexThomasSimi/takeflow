@@ -30,6 +30,10 @@ useful, and anything here can be dropped if it makes the safe path less safe.
   filesystem's own answer while `ffprobe` fills in the durations behind it.
 * Sessions named by a title written beside a take or carried in its container,
   instead of always "Session 1, 2, 3".
+* `{title}` in the template: the take's container tag or sidecar line when it has
+  one, and its current name when it does not, so a folder of ordinary videos can
+  keep its names.
+* Copy, docs and the MCP descriptions speak for every recorder, not OBS alone.
 * A blocked take is offered the first free variant of its name, so the usual
   collision is one click in the review.
 * Settings survive a bad `config.json`: an unreadable file is reported and never
