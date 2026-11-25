@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -74,6 +75,23 @@ pub fn refine_capture_times(recordings: &mut [Recording]) {
         }
     }
     crate::sessions::sort_in_place(recordings);
+}
+
+/// How much of a sidecar is read: a title is its first line, and a stray large
+/// text file next to a take should cost nothing.
+const SIDECAR_BYTES: u64 = 4_096;
+
+/// The title written beside a take: the first non-empty line of `<take>.txt`.
+///
+/// A video file cannot be relied on to carry a title, so the usual place one is
+/// written is a text file next to it. A missing, unreadable or empty sidecar is
+/// simply no title — never an error, and never a reason to skip the take. A byte
+/// order mark, which Windows editors happily add, is not part of the title.
+pub fn sidecar_title(take: &Path) -> Option<String> {
+    let file = std::fs::File::open(take.with_extension("txt")).ok()?;
+    let mut text = String::new();
+    file.take(SIDECAR_BYTES).read_to_string(&mut text).ok()?;
+    text.lines().map(|line| line.trim_start_matches('\u{feff}').trim()).find(|line| !line.is_empty()).map(str::to_string)
 }
 
 /// The folder a take sits in, relative to the scanned folder, for the list.
@@ -178,8 +196,15 @@ pub fn scan_folder(folder: &Path, options: &ScanOptions<'_>) -> Result<ScanOutpu
             media: None,
             probe_error: None,
             app: None,
+            title: None,
         })
         .collect();
+
+    // A title written beside a take is read here, on the scan thread, so the
+    // session cards never touch the filesystem.
+    for recording in &mut recordings {
+        recording.title = sidecar_title(Path::new(&recording.path));
+    }
 
     crate::sessions::sort_in_place(&mut recordings);
 
@@ -295,9 +320,34 @@ pub fn probe_recordings(recordings: &mut [Recording], ffprobe: &Path, on_progres
 
 /// Scans a folder and optionally fills media metadata, streaming probe progress.
 pub fn read_library(folder: &Path, ffprobe_path: Option<&str>, probe: bool, on_progress: &(dyn Fn(ScanProgress) + Sync)) -> Result<ScanResult, String> {
+    read_library_streamed(folder, ffprobe_path, probe, &|_| {}, on_progress)
+}
+
+/// `read_library`, with the listing handed to `on_listing` before the first probe
+/// starts.
+///
+/// The walk costs milliseconds next to `ffprobe`, so the window can draw every
+/// row it is going to get — with the name, size and stamp the filesystem already
+/// answers — instead of showing a blank list until the last take has been read.
+/// The returned `ScanResult` is exactly what `read_library` would have returned;
+/// only the timing of `on_listing` is new, and it fires only when there is a probe
+/// to wait for.
+pub fn read_library_streamed(
+    folder: &Path,
+    ffprobe_path: Option<&str>,
+    probe: bool,
+    on_listing: &(dyn Fn(ScanResult) + Sync),
+    on_progress: &(dyn Fn(ScanProgress) + Sync),
+) -> Result<ScanResult, String> {
     let mut output = scan_folder(folder, &ScanOptions { ffprobe_path, probe: false })?;
 
     if probe {
+        on_listing(ScanResult {
+            folder: folder.to_string_lossy().to_string(),
+            recordings: output.recordings.clone(),
+            skipped_files: output.skipped_files,
+            probe: output.probe.clone(),
+        });
         match output.probe.path.clone() {
             Some(ffprobe) => probe_with_cache(&mut output.recordings, Path::new(&ffprobe), on_progress),
             None => {

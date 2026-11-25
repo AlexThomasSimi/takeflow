@@ -234,8 +234,12 @@ fn tool_scan(args: &Value) -> Value {
     for session in &sessions {
         let start = chrono::DateTime::from_timestamp_millis(session.start_ms).map(|value| value.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
         let end = chrono::DateTime::from_timestamp_millis(session.end_ms).map(|value| value.format("%H:%M:%S").to_string()).unwrap_or_default();
+        let name = match &session.title {
+            Some(title) => format!("Session {} · {title}", session.index + 1),
+            None => format!("Session {}", session.index + 1),
+        };
         lines.push(String::new());
-        lines.push(format!("Session {} | {} -> {} UTC | {} takes", session.index + 1, start, end, session.recordings.len()));
+        lines.push(format!("{name} | {} -> {} UTC | {} takes", start, end, session.recordings.len()));
         if include_recordings {
             for (index, recording) in session.recordings.iter().enumerate() {
                 lines.push(describe_recording(recording, index + 1));

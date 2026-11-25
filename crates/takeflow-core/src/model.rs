@@ -88,6 +88,10 @@ pub struct Recording {
     /// The game or app this take was recorded from, when it can be worked out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
+    /// A title written beside the take (its `<take>.txt` sidecar), when there is
+    /// one. The container's own title stays in `media`; a session reads both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -96,6 +100,10 @@ pub struct Session {
     pub index: usize,
     pub start_ms: i64,
     pub end_ms: i64,
+    /// What the session should be called, when one of its takes carried a title.
+    /// `None` leaves the window's "Session N".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub recordings: Vec<Recording>,
 }
 

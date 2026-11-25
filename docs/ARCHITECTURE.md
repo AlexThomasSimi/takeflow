@@ -41,10 +41,16 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    say when the recording began. Each answer is kept in `probe-cache.json`
    (`probe_cache.rs`) keyed by size and modification stamp rather than path, so a
    rescan only probes new or changed takes and a rename — which changes neither —
-   costs no probes at all.
+   costs no probes at all. The walk is handed to the window before the first probe
+   (`read_library_streamed`), so every row is drawn from the filesystem's own
+   answer while the durations are still being read; naming and renaming wait for
+   the finished read.
 2. **Sessions** (`sessions.rs`) sorts clips by capture time and starts a new
    session when the gap exceeds the configured threshold. Filenames are never
-   the grouping signal, so a manual rename does not split a run.
+   the grouping signal, so a manual rename does not split a run. A session takes
+   the first title its takes carry — the first line of a `<take>.txt` sidecar,
+   read during the scan, or the container's own title tag — so a run that was
+   named is shown by that name, and an unnamed one stays "Session N".
 3. **Apps** (`apps.rs`) works out what was recorded: the container's title tag
    first, then the part of the file name before the recorder's timestamp
    (`Valorant 2026-11-22 12-19-34.mp4`). Recorded-only names such as `Replay` or
@@ -93,9 +99,12 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    the last scan produced. A take that is new, or whose size or stamp changed, is
    reported once it has not been written to for five seconds, so a recording
    still being written is never planned with the length it had mid-recording.
-   Both the walk and the settle rule live in core; the window only shows the
-   count and offers the review. There is no path from the watch to a rename: the
-   offer opens the same dialog and needs the same confirmation.
+   The same poll reports takes the scan knew that the folder no longer holds, but
+   only once a second poll agrees: Takeflow's own rename briefly removes the
+   names the watch knows, and that rescan is a second or two behind. Both the
+   walk and the settle rules live in core; the window only shows the counts and
+   offers the review or a rescan. There is no path from the watch to a rename:
+   the offer opens the same dialog and needs the same confirmation.
 9. **Settings** (`settings.rs`) persists the folder, pattern, gap threshold and
    `ffprobe` path as JSON under the config directory
    (`TAKEFLOW_CONFIG_DIR` overrides it). A folder may carry its own name
@@ -125,7 +134,8 @@ cannot construct a rename that the core has not already planned.
 
 ## Tests
 
-`crates/takeflow-core/tests/` covers naming, scanning, session grouping,
-settings and rename safety (conflicts, duplicates, missing sources, partial
-application, per-take names). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
+`crates/takeflow-core/tests/` covers naming, scanning (including the listing
+handed over before probing and sidecar titles), session grouping and titles,
+settings, the watch (new, changed and missing takes) and rename safety
+(conflicts, duplicates, missing sources, partial application, per-take names). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
 shapes. `cargo test --workspace --all-targets` is the only entry point.

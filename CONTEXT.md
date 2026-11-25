@@ -33,7 +33,7 @@ export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
 - Debug build of the app: ~40 s first time, ~9 s incremental.
-- `cargo test --workspace --all-targets`: 150 tests, ~5 s once compiled.
+- `cargo test --workspace --all-targets`: 162 tests, ~5 s once compiled.
 - Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
   binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
 - ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
@@ -141,13 +141,27 @@ with defaults. Do not "helpfully" rewrite that file.
   settings, `save_to` refuses while the file is unreadable, and a *missing*
   field falls back on its own (`#[serde(default)]` on `Settings`) instead of
   failing the whole file.
+- A read is two steps. `read_library_streamed` hands the window the walk's own
+  listing — names, sizes, stamps, no `ffprobe` — before the first probe, so the
+  rows are drawn at once and the durations fill in behind them; the name column
+  stays empty and both rename buttons stay disabled until the read finishes,
+  with the toolbar saying "reading metadata · n of m". Measured on
+  `F:\Recordings\Takes` (8 takes, 1.1 GB, release): listing 0.9–1.1 ms, cold
+  probing read 3.1 s, warm-cache read 12 ms.
+- A session card is named by the first title its takes carry: the first non-empty
+  line of `<take>.txt` (`scan::sidecar_title`, read on the scan thread) or the
+  container's title tag, in that order, trimmed and cut at 80 characters. With
+  neither it stays "Session N".
 - While a folder is open, `watch.rs` lists it every two seconds (paths, sizes and
   stamps only — no `ffprobe`) and compares that against the scan it was seeded
   with. A take that is new, or whose size or stamp changed, is offered once it has
   not been written to for five seconds, so a take OBS is still recording is never
   planned with a half-written length. The window shows a "new or changed takes"
   banner whose button rescans and opens the review; nothing renames until the
-  dialog is confirmed.
+  dialog is confirmed. The same poll reports takes that left the folder, but only
+  after a second poll agrees (`settled_missing`), because Takeflow's own rename
+  takes files out of the names the watch knows for the second before its rescan
+  lands; that banner offers a Rescan rather than dropping rows by itself.
 
 ## Known limits (don't "fix" these by accident)
 
@@ -195,8 +209,9 @@ survive a bad file — are local and not pushed.
 `3f23d83`, so the portable zip in `packaging/windows/`, rebuilt on 2026-11-24
 from that commit, carries the GL switch and the visual fixes but none of the
 newer safety work.
-Backlog order: scan performance (draw the list from stamps, probe behind it),
-then noticing removals in the watched folder, then session titles from a sidecar.
+Backlog order, now that scan performance, removals in the watch and session
+titles are in: search over names, apps and sessions, then keyboard selection in
+the review, then per-folder gap and numbering.
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,
@@ -243,6 +258,15 @@ library shows a banner counting them, and its Preview button rescans and opens
 the rename review on all takes. Watching can only offer a plan: there is no code
 path from it to a rename, and the banner says nothing has been renamed. Covered
 in `tests/watch.rs`.
+
+Added 2026-11-25: the list is drawn before the metadata is read.
+`read_library_streamed` hands the walk's listing to the window ahead of the first
+probe, so the 8-take folder above shows every row in ~1 ms instead of waiting
+3.1 s for a cold `ffprobe` pass (12 ms when the probe cache is warm); names wait
+for the finished read. Session cards take a title from a `<take>.txt` sidecar or
+the container's tag, and the watch now reports takes that left the folder (two
+polls, then a banner with Rescan). Covered in `tests/scan.rs`, `tests/sessions.rs`
+and `tests/watch.rs`; 162 tests.
 
 Added 2026-11-25: a settings file Takeflow cannot read is no longer a silent
 reset. `settings.rs` gained `load_settings_checked`/`load_checked_from`, which

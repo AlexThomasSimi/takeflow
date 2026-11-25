@@ -14,6 +14,7 @@ fn recording(name: &str, app: Option<&str>) -> Recording {
         media: None,
         probe_error: None,
         app: app.map(str::to_string),
+        title: None,
     }
 }
 

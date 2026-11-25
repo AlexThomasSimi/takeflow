@@ -190,6 +190,7 @@ mod tests {
             media: None,
             probe_error: None,
             app: None,
+            title: None,
         }
     }
 

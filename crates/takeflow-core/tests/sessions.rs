@@ -1,4 +1,4 @@
-use takeflow_core::{capture_time_ms, group_into_sessions, sort_recordings, Recording};
+use takeflow_core::{capture_time_ms, group_into_sessions, sort_recordings, MediaInfo, Recording};
 
 const BASE: i64 = 1_763_137_200_000;
 const MINUTE: i64 = 60_000;
@@ -15,6 +15,7 @@ fn recording(name: &str, offset_minutes: f64) -> Recording {
         media: None,
         probe_error: None,
         app: None,
+        title: None,
     }
 }
 
@@ -133,4 +134,45 @@ fn copying_a_folder_does_not_reorder_its_takes() {
     // session sorted by name, which is the bug this guards.
     let by_copy_time: Vec<Recording> = takes.iter().map(|(name, _)| Recording { created_at_ms: COPY_TIME, ..recording(name, 0.0) }).collect();
     assert_eq!(group_into_sessions(&by_copy_time, 15).len(), 1);
+}
+
+#[test]
+fn a_session_takes_the_first_title_its_takes_carry() {
+    let first = recording("a.mp4", 0.0);
+    let mut second = recording("b.mp4", 1.0);
+    second.title = Some("  Ranked grind  ".to_string());
+    let mut later = recording("c.mp4", 40.0);
+    later.title = Some("Practice".to_string());
+
+    let sessions = group_into_sessions(&[first, second, later], 15);
+
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].title.as_deref(), Some("Ranked grind"), "whitespace is trimmed");
+    assert_eq!(sessions[1].title.as_deref(), Some("Practice"), "each session has its own title");
+}
+
+#[test]
+fn a_sessions_title_can_come_from_the_container() {
+    let mut take = recording("a.mp4", 0.0);
+    take.media = Some(MediaInfo { title: Some("Nightfall run".to_string()), ..MediaInfo::default() });
+
+    assert_eq!(group_into_sessions(&[take], 15)[0].title.as_deref(), Some("Nightfall run"));
+}
+
+#[test]
+fn a_title_written_beside_a_take_wins_over_the_containers() {
+    let mut take = recording("a.mp4", 0.0);
+    take.media = Some(MediaInfo { title: Some("Window: something".to_string()), ..MediaInfo::default() });
+    take.title = Some("Ranked grind".to_string());
+
+    assert_eq!(group_into_sessions(&[take], 15)[0].title.as_deref(), Some("Ranked grind"));
+}
+
+#[test]
+fn a_blank_title_leaves_the_session_unnamed() {
+    let mut take = recording("a.mp4", 0.0);
+    take.title = Some("   ".to_string());
+    take.media = Some(MediaInfo { title: Some(String::new()), ..MediaInfo::default() });
+
+    assert_eq!(group_into_sessions(&[take], 15)[0].title, None, "an empty title is no title");
 }

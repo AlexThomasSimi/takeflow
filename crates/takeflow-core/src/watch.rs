@@ -50,6 +50,28 @@ pub fn stamps_of(recordings: &[Recording]) -> Vec<TakeStamp> {
         .collect()
 }
 
+/// What one poll found: takes that landed since the scan, and takes the scan knew
+/// that the folder no longer holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WatchReport {
+    pub new_takes: Vec<String>,
+    pub missing: Vec<String>,
+}
+
+/// Takes the scan knew that the folder no longer holds.
+///
+/// A path has to be gone on two polls in a row before it is reported, and the set
+/// of paths found gone is carried in `witnessed` between polls. Takeflow's own
+/// rename briefly moves files out of the names the watch knows; a single poll
+/// would otherwise report a rename as a deletion while the rescan that follows it
+/// is still running.
+pub fn settled_missing(known: &[TakeStamp], current: &[TakeStamp], witnessed: &mut BTreeSet<String>) -> Vec<String> {
+    let missing: BTreeSet<String> = known.iter().filter(|seen| !current.iter().any(|take| take.path == seen.path)).map(|seen| seen.path.clone()).collect();
+    let confirmed = missing.intersection(witnessed).cloned().collect();
+    *witnessed = missing;
+    confirmed
+}
+
 /// Takes that are not in `known` — or whose size or stamp changed since the scan —
 /// and that have not been written to for [`SETTLE_MS`].
 ///

@@ -414,6 +414,7 @@ fn refuses_a_source_that_climbs_out_of_the_folder() {
         media: None,
         probe_error: None,
         app: None,
+        title: None,
     };
     let options = PlanOptions { template: "{n}", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None };
 
@@ -717,6 +718,7 @@ fn a_target_past_the_windows_path_limit_is_a_conflict() {
         media: None,
         probe_error: None,
         app: None,
+        title: None,
     };
     let existing: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
 

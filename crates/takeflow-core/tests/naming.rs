@@ -27,6 +27,7 @@ fn recording(name: &str, offset_minutes: i64, info: Option<MediaInfo>) -> Record
         media: info,
         probe_error: None,
         app: None,
+        title: None,
     }
 }
 

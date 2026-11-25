@@ -24,6 +24,12 @@ useful, and anything here can be dropped if it makes the safe path less safe.
   with the others.
 * A watched folder: new or changed takes are noticed while the app is open and
   offered as a plan — rescan and review — with no rename without confirmation.
+* Takes that leave the watched folder are noticed too, and a rescan is offered
+  instead of the list quietly disagreeing with the folder.
+* The list is drawn before the metadata is read: every row appears from the
+  filesystem's own answer while `ffprobe` fills in the durations behind it.
+* Sessions named by a title written beside a take or carried in its container,
+  instead of always "Session 1, 2, 3".
 * A blocked take is offered the first free variant of its name, so the usual
   collision is one click in the review.
 * Settings survive a bad `config.json`: an unreadable file is reported and never
@@ -32,8 +38,8 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 
 ## Next
 
-* Session titles from a sidecar or a marker in the recording, where OBS wrote
-  one.
+* Finding a take: search over names, apps and sessions, and keyboard selection
+  in the review, so a large folder does not need the mouse.
 
 ## Later, if it earns its place
 

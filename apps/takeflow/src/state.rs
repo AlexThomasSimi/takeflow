@@ -6,7 +6,7 @@
 //! UI reads (sessions, the rename preview) is recomputed from core when the inputs
 //! change, never cached by hand.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -15,12 +15,16 @@ use std::time::{Duration, Instant};
 
 use takeflow_core::{
     diagnostics_text, effective_template, free_variant, group_by_app, group_into_sessions, journal_path, list_takes, load_journal_from, load_settings_checked,
-    load_undo_from, now_ms, preset_for, preview_plan, probe_status, read_library, recover_from, rename_ready_entries, retarget_entry, save_preset,
-    save_settings, save_undo_to, settled_new_takes, stamps_of, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope, PlanConflict, PlanOptions,
-    ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord,
+    load_undo_from, now_ms, preset_for, preview_plan, probe_status, read_library_streamed, recover_from, rename_ready_entries, retarget_entry, save_preset,
+    save_settings, save_undo_to, settled_missing, settled_new_takes, stamps_of, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope,
+    PlanConflict, PlanOptions, ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch,
+    UndoRecord, WatchReport,
 };
 
 enum ScanMessage {
+    /// The folder as the walk found it, sent before the first probe returns so
+    /// the rows can be drawn while their metadata is still being read.
+    Listing(Box<ScanResult>),
     Progress(ScanProgress),
     Done(Box<Result<ScanResult, String>>),
 }
@@ -33,7 +37,7 @@ const WATCH_INTERVAL: Duration = Duration::from_millis(2_000);
 /// The background poll of the open folder. It only ever reports paths that are
 /// new or changed since the scan; naming and renaming stay with the dialog.
 struct Watch {
-    rx: Receiver<Vec<String>>,
+    rx: Receiver<WatchReport>,
     stop: Arc<AtomicBool>,
 }
 
@@ -155,6 +159,9 @@ pub struct Library {
     /// Takes the watch has seen land in the open folder since the scan. Shown as
     /// an offer; nothing about them has been renamed.
     pub new_takes: Vec<String>,
+    /// Takes the scan listed that the folder no longer holds. The list keeps its
+    /// rows until a rescan; the banner is what asks for one.
+    pub missing_takes: Vec<String>,
     scan: Option<Receiver<ScanMessage>>,
     watch: Option<Watch>,
     /// Whether the scan now running was started by the new-takes offer, which
@@ -202,6 +209,7 @@ impl Library {
             recovery: load_journal_from(&journal_path()),
             recover_confirm: false,
             new_takes: Vec::new(),
+            missing_takes: Vec::new(),
             scan: None,
             watch: None,
             review_after_scan: false,
@@ -234,14 +242,25 @@ impl Library {
         self.scan = Some(receiver);
         self.scanning = true;
         self.probed = 0;
+        // The plan belonged to the folder as the last read saw it, and its names
+        // are about to be rebuilt from this read; until then the column is empty
+        // rather than stale.
+        self.plan = None;
+        self.plan_error = None;
 
         std::thread::spawn(move || {
+            let listing_sender = Arc::clone(&progress_sender);
+            let on_listing = move |scan: ScanResult| {
+                if let Ok(sender) = listing_sender.lock() {
+                    let _ = sender.send(ScanMessage::Listing(Box::new(scan)));
+                }
+            };
             let on_progress = move |progress: ScanProgress| {
                 if let Ok(sender) = progress_sender.lock() {
                     let _ = sender.send(ScanMessage::Progress(progress));
                 }
             };
-            let result = read_library(Path::new(&folder), ffprobe.as_deref(), true, &on_progress);
+            let result = read_library_streamed(Path::new(&folder), ffprobe.as_deref(), true, &on_listing, &on_progress);
             let _ = sender.send(ScanMessage::Done(Box::new(result)));
         });
     }
@@ -259,20 +278,25 @@ impl Library {
         let stop = Arc::new(AtomicBool::new(false));
         let halted = Arc::clone(&stop);
 
-        std::thread::spawn(move || loop {
-            if halted.load(Ordering::Relaxed) {
-                return;
-            }
-            std::thread::sleep(WATCH_INTERVAL);
-            if halted.load(Ordering::Relaxed) {
-                return;
-            }
-            let Ok(current) = list_takes(Path::new(&folder)) else {
-                continue;
-            };
-            // A closed channel means the library is gone or the watch was restarted.
-            if sender.send(settled_new_takes(&known, &current, now_ms())).is_err() {
-                return;
+        std::thread::spawn(move || {
+            let mut witnessed = BTreeSet::new();
+            loop {
+                if halted.load(Ordering::Relaxed) {
+                    return;
+                }
+                std::thread::sleep(WATCH_INTERVAL);
+                if halted.load(Ordering::Relaxed) {
+                    return;
+                }
+                let Ok(current) = list_takes(Path::new(&folder)) else {
+                    continue;
+                };
+                let report =
+                    WatchReport { new_takes: settled_new_takes(&known, &current, now_ms()), missing: settled_missing(&known, &current, &mut witnessed) };
+                // A closed channel means the library is gone or the watch was restarted.
+                if sender.send(report).is_err() {
+                    return;
+                }
             }
         });
 
@@ -286,6 +310,7 @@ impl Library {
             watch.stop.store(true, Ordering::Relaxed);
         }
         self.new_takes.clear();
+        self.missing_takes.clear();
     }
 
     /// Whether a poll is running, which is what keeps the window ticking while it
@@ -310,35 +335,41 @@ impl Library {
         let mut changed = false;
         let mut finished = false;
 
+        // Drained first: taking the whole library as `&mut self` to apply a
+        // message would otherwise collide with the receiver's borrow of it.
+        let mut messages = Vec::new();
         if let Some(receiver) = self.scan.as_ref() {
             while let Ok(message) = receiver.try_recv() {
-                changed = true;
-                match message {
-                    ScanMessage::Progress(progress) => {
-                        self.probed += 1;
-                        if let Some(recording) = self.recordings.iter_mut().find(|recording| recording.path == progress.path) {
-                            recording.media = progress.media;
-                            recording.probe_error = progress.probe_error;
-                        }
+                messages.push(message);
+            }
+        }
+
+        for message in messages {
+            changed = true;
+            match message {
+                ScanMessage::Listing(scan) => {
+                    // Rows now, names later: the plan needs the durations
+                    // ffprobe is still reading, so `Done` builds it.
+                    self.apply_listing(*scan);
+                }
+                ScanMessage::Progress(progress) => {
+                    self.probed += 1;
+                    if let Some(recording) = self.recordings.iter_mut().find(|recording| recording.path == progress.path) {
+                        recording.media = progress.media;
+                        recording.probe_error = progress.probe_error;
                     }
-                    ScanMessage::Done(result) => {
-                        finished = true;
-                        match *result {
-                            Ok(scan) => {
-                                self.folder = Some(scan.folder);
-                                self.recordings = scan.recordings;
-                                self.skipped = scan.skipped_files;
-                                self.probe = scan.probe;
-                                let alive: HashSet<String> = self.recordings.iter().map(|recording| recording.path.clone()).collect();
-                                self.selected.retain(|path| alive.contains(path));
-                                self.sessions_dirty = true;
-                                self.plan_due = Some(Instant::now());
-                            }
-                            Err(error) => {
-                                self.recordings.clear();
-                                self.sessions_dirty = true;
-                                self.toast = Some(Toast::new(error, true));
-                            }
+                }
+                ScanMessage::Done(result) => {
+                    finished = true;
+                    match *result {
+                        Ok(scan) => {
+                            self.apply_listing(scan);
+                            self.plan_due = Some(Instant::now());
+                        }
+                        Err(error) => {
+                            self.recordings.clear();
+                            self.sessions_dirty = true;
+                            self.toast = Some(Toast::new(error, true));
                         }
                     }
                 }
@@ -348,9 +379,13 @@ impl Library {
         // The watch thread cannot wake the window itself; the latest listing it
         // compared is read here.
         if let Some(watch) = self.watch.as_ref() {
-            while let Ok(paths) = watch.rx.try_recv() {
-                if self.new_takes != paths {
-                    self.new_takes = paths;
+            while let Ok(report) = watch.rx.try_recv() {
+                if self.new_takes != report.new_takes {
+                    self.new_takes = report.new_takes;
+                    changed = true;
+                }
+                if self.missing_takes != report.missing {
+                    self.missing_takes = report.missing;
                     changed = true;
                 }
             }
@@ -445,6 +480,26 @@ impl Library {
     /// True while a debounce timer or the scan is still running.
     pub fn busy(&self) -> bool {
         self.plan_due.is_some() || self.save_due.is_some() || self.scanning || self.rename_rx.is_some()
+    }
+
+    /// Takes the rows a read has so far: every take the walk found, with the
+    /// name, size and stamp the filesystem gives. Called twice per scan — once
+    /// with the listing, before any probe, and once with the finished result.
+    fn apply_listing(&mut self, scan: ScanResult) {
+        self.folder = Some(scan.folder);
+        self.recordings = scan.recordings;
+        self.skipped = scan.skipped_files;
+        self.probe = scan.probe;
+        let alive: HashSet<String> = self.recordings.iter().map(|recording| recording.path.clone()).collect();
+        self.selected.retain(|path| alive.contains(path));
+        self.sessions_dirty = true;
+    }
+
+    /// Reads the folder again, which is also what clears the removal banner: the
+    /// paths it named belong to the folder as the last read saw it.
+    pub fn rescan(&mut self) {
+        self.missing_takes.clear();
+        self.start_scan();
     }
 
     fn recompute_plan(&mut self) {

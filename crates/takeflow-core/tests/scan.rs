@@ -1,9 +1,11 @@
 use std::fs;
 use std::path::Path;
 
+use std::sync::Mutex;
+
 use takeflow_core::{
-    capture_time_ms, gap_choices_phrase, is_video_extension, recording_start_ms, refine_capture_times, relative_folder, scan_folder, video_extensions_phrase,
-    MediaInfo, Recording, ScanOptions, GAP_CHOICES, VIDEO_EXTENSIONS,
+    capture_time_ms, gap_choices_phrase, is_video_extension, read_library_streamed, recording_start_ms, refine_capture_times, relative_folder, scan_folder,
+    sidecar_title, video_extensions_phrase, MediaInfo, Recording, ScanOptions, ScanResult, GAP_CHOICES, VIDEO_EXTENSIONS,
 };
 
 const BASE: i64 = 1_763_137_200_000;
@@ -20,6 +22,7 @@ fn take(name: &str, created_at_ms: i64, modified_at_ms: i64, duration_sec: Optio
         media: duration_sec.map(|duration_sec| MediaInfo { duration_sec: Some(duration_sec), ..MediaInfo::default() }),
         probe_error: None,
         app: None,
+        title: None,
     }
 }
 
@@ -236,4 +239,69 @@ fn a_scan_reports_the_earlier_of_created_and_modified() {
 
     assert_eq!(output.recordings[0].created_at_ms, expected);
     assert!(output.recordings[0].created_at_ms <= output.recordings[0].modified_at_ms);
+}
+
+#[test]
+fn a_title_written_beside_a_take_is_read() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
+    fs::write(dir.join("take.mp4"), b"take").expect("write");
+    // An editor wrote a title in the usual place, with a byte order mark and
+    // blank lines in front of it.
+    fs::write(dir.join("take.txt"), "\u{feff}\n  Ranked grind  \nsecond line").expect("write");
+    fs::write(dir.join("other.mp4"), b"other").expect("write");
+
+    let output = scan_folder(dir, &ScanOptions { ffprobe_path: None, probe: false }).expect("scan");
+    let title = |name: &str| output.recordings.iter().find(|recording| recording.file_name == name).and_then(|recording| recording.title.clone());
+
+    assert_eq!(title("take.mp4").as_deref(), Some("Ranked grind"));
+    assert_eq!(title("other.mp4"), None, "a take with no sidecar has no title");
+    assert_eq!(output.skipped_files, 1, "the sidecar is still a non-video file");
+}
+
+#[test]
+fn a_sidecar_without_a_line_is_no_title() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
+    fs::write(dir.join("take.mp4"), b"take").expect("write");
+    fs::write(dir.join("take.txt"), "   \n\n\t\n").expect("write");
+
+    assert_eq!(sidecar_title(&dir.join("take.mp4")), None);
+    assert_eq!(sidecar_title(&dir.join("nothing.mp4")), None, "a missing sidecar is not an error");
+}
+
+#[test]
+fn a_read_hands_the_listing_over_before_the_probes() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
+    fs::write(dir.join("a.mp4"), b"a").expect("write");
+    fs::write(dir.join("b.mkv"), b"b").expect("write");
+
+    let listings = Mutex::new(Vec::new());
+    let result = read_library_streamed(dir, None, true, &|scan: ScanResult| listings.lock().expect("lock").push(scan), &|_| {}).expect("read");
+
+    let listings = listings.into_inner().expect("lock");
+    assert_eq!(listings.len(), 1, "the listing is handed over once");
+    let listing = &listings[0];
+    assert_eq!(listing.recordings.len(), 2, "every row is there before any probe returns");
+    assert!(
+        listing.recordings.iter().all(|recording| recording.media.is_none() && recording.probe_error.is_none()),
+        "the listing is what the walk found, not metadata"
+    );
+    // There is no ffprobe here, so the finished read records why each take has none.
+    assert_eq!(result.recordings.len(), 2);
+    assert!(result.recordings.iter().all(|recording| recording.probe_error.is_some()));
+}
+
+#[test]
+fn a_read_with_nothing_to_probe_has_no_listing_step() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path();
+    fs::write(dir.join("a.mp4"), b"a").expect("write");
+
+    let listings = Mutex::new(Vec::new());
+    let result = read_library_streamed(dir, None, false, &|scan: ScanResult| listings.lock().expect("lock").push(scan), &|_| {}).expect("read");
+
+    assert!(listings.into_inner().expect("lock").is_empty(), "there is nothing to fill in, so the result is the listing");
+    assert_eq!(result.recordings.len(), 1);
 }

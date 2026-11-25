@@ -74,6 +74,19 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         }
     }
 
+    if !library.missing_takes.is_empty() {
+        // The rows stay until a read confirms the folder; the banner names what a
+        // rescan would change, and says the removal was not Takeflow's doing.
+        let count = library.missing_takes.len();
+        let (takes, verb) = if count == 1 { ("take", "is") } else { ("takes", "are") };
+        let title = format!("{count} {takes} {verb} no longer in the folder");
+        let detail = "Nothing was removed by Takeflow. A rescan shows what the folder holds now.";
+        ui.add_space(6.0);
+        if theme::banner_action(ui, &title, detail, theme::WARN, Some("Rescan"), true) {
+            library.rescan();
+        }
+    }
+
     if !library.new_takes.is_empty() {
         // Takes that landed after the scan are an offer, not an action: the button
         // opens the review, and the rename still waits for the dialog's confirm.
@@ -159,7 +172,13 @@ fn toolbar(ui: &mut Ui, library: &mut Library) {
         cursor = clear.right() + 10.0;
     }
 
-    if library.skipped > 0 {
+    if library.scanning && total > 0 {
+        // The rows are already on screen; this is what is still missing from them,
+        // and it is also why the rename buttons stay disabled.
+        let text = format!("reading metadata · {} of {}", library.probed.min(total), total);
+        let galley = painter.layout_no_wrap(text, FontId::proportional(10.5), theme::MUTED);
+        painter.galley(pos2(cursor, rect.center().y - galley.size().y / 2.0), galley, theme::MUTED);
+    } else if library.skipped > 0 {
         let text = format!("{} non-video file{} ignored", library.skipped, if library.skipped == 1 { "" } else { "s" });
         let galley = painter.layout_no_wrap(text, FontId::proportional(10.5), theme::FAINT);
         painter.galley(pos2(cursor, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::FAINT);
@@ -218,8 +237,14 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
             for index in 0..library.sessions.len() {
                 let session = &library.sessions[index];
                 let all_selected = !session.recordings.is_empty() && session.recordings.iter().all(|recording| library.selected.contains(&recording.path));
+                // A title one of the takes carried names the session; the number
+                // stays in front of it so the card still says which session it is.
+                let title = match &session.title {
+                    Some(title) => format!("Session {} · {title}", session.index + 1),
+                    None => format!("Session {}", session.index + 1),
+                };
                 let card = Card {
-                    title: format!("Session {}", session.index + 1),
+                    title,
                     range: Some(format::format_session_range(session.start_ms, session.end_ms)),
                     meta: take_summary(&session.recordings),
                     recordings: &session.recordings,

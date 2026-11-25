@@ -2,9 +2,10 @@
 //! the scan. Nothing here renames; it only says which paths the window should
 //! offer a plan for.
 
+use std::collections::BTreeSet;
 use std::fs;
 
-use takeflow_core::{list_takes, now_ms, scan_folder, settled_new_takes, stamps_of, ScanOptions, TakeStamp, SETTLE_MS};
+use takeflow_core::{list_takes, now_ms, scan_folder, settled_missing, settled_new_takes, stamps_of, ScanOptions, TakeStamp, SETTLE_MS};
 
 fn stamp(path: &str, size_bytes: u64, modified_at_ms: i64) -> TakeStamp {
     TakeStamp { path: path.to_string(), size_bytes, modified_at_ms }
@@ -107,4 +108,47 @@ fn a_take_that_keeps_its_size_and_stamp_is_left_alone() {
 fn a_missing_folder_is_an_error_rather_than_an_offer() {
     let temp = tempfile::tempdir().expect("temp dir");
     assert!(list_takes(&temp.path().join("nope")).is_err());
+}
+
+#[test]
+fn a_take_that_left_the_folder_is_reported_once_it_is_confirmed_gone() {
+    let known = vec![stamp("C:\\rec\\a.mp4", 10, 1_000), stamp("C:\\rec\\b.mp4", 10, 1_000)];
+    let current = vec![stamp("C:\\rec\\b.mp4", 10, 1_000)];
+    let mut witnessed = BTreeSet::new();
+
+    // One poll is not enough: Takeflow's own rename passes through names the scan
+    // no longer has, and the rescan that follows is a second or two away.
+    assert!(settled_missing(&known, &current, &mut witnessed).is_empty());
+    assert_eq!(settled_missing(&known, &current, &mut witnessed), vec!["C:\\rec\\a.mp4".to_string()]);
+}
+
+#[test]
+fn a_take_that_comes_back_is_not_reported_as_gone() {
+    let known = vec![stamp("C:\\rec\\a.mp4", 10, 1_000)];
+    let mut witnessed = BTreeSet::new();
+
+    assert!(settled_missing(&known, &[], &mut witnessed).is_empty());
+    assert!(settled_missing(&known, &known, &mut witnessed).is_empty(), "it was renamed and renamed back");
+    // The next disappearance has to wait again.
+    assert!(settled_missing(&known, &[], &mut witnessed).is_empty());
+    assert_eq!(settled_missing(&known, &[], &mut witnessed).len(), 1);
+}
+
+#[test]
+fn a_take_written_to_after_the_scan_is_not_missing() {
+    let known = vec![stamp("C:\\rec\\a.mp4", 10, 1_000)];
+    let current = vec![stamp("C:\\rec\\a.mp4", 20, 2_000)];
+    let mut witnessed = BTreeSet::new();
+
+    assert!(settled_missing(&known, &current, &mut witnessed).is_empty());
+    assert!(settled_missing(&known, &current, &mut witnessed).is_empty());
+}
+
+#[test]
+fn an_unchanged_folder_reports_nothing() {
+    let known = vec![stamp("C:\\rec\\a.mp4", 10, 1_000)];
+    let mut witnessed = BTreeSet::new();
+
+    assert!(settled_missing(&known, &known, &mut witnessed).is_empty());
+    assert!(settled_missing(&known, &known, &mut witnessed).is_empty());
 }
