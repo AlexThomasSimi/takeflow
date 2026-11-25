@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use takeflow_core::{
     apply_rename_plan, build_plan, free_variant, load_journal_from, load_undo_from, preview_recovery, recover_from, rename_ready_entries, rename_with_plan,
-    retarget_entry, save_journal_to, save_undo_to, scan_folder, undo_from, JournalEntry, NumberingScope, PlanConflict, PlanEntry, PlanOptions, PreviewOptions,
-    Recording, RenamePlan, RenameReport, ScanOptions,
+    retarget_entry, save_history_to, save_journal_to, scan_folder, undo_from, JournalEntry, NumberingScope, PlanConflict, PlanEntry, PlanOptions,
+    PreviewOptions, Recording, RenamePlan, RenameReport, ScanOptions,
 };
 
 fn temp_dir() -> tempfile::TempDir {
@@ -258,12 +258,12 @@ fn undo_restores_the_original_names_and_bytes() {
     let temp = temp_dir();
     let dir = temp.path();
     let store = temp_dir();
-    let record = store.path().join("last-rename.json");
+    let record = store.path().join("rename-history.json");
 
     write(dir, "a.mp4", "CONTENT-A");
     write(dir, "b.mp4", "CONTENT-B");
     let renamed = rename_two(dir);
-    save_undo_to(&record, dir, &renamed).expect("record");
+    save_history_to(&record, dir, &renamed).expect("record");
 
     let report = undo_from(&record, true).expect("undo");
 
@@ -281,12 +281,12 @@ fn undo_is_refused_when_an_original_name_is_taken_again() {
     let temp = temp_dir();
     let dir = temp.path();
     let store = temp_dir();
-    let record = store.path().join("last-rename.json");
+    let record = store.path().join("rename-history.json");
 
     write(dir, "a.mp4", "CONTENT-A");
     write(dir, "b.mp4", "CONTENT-B");
     let renamed = rename_two(dir);
-    save_undo_to(&record, dir, &renamed).expect("record");
+    save_history_to(&record, dir, &renamed).expect("record");
 
     // Something else grabbed the old name while the new one was in place.
     write(dir, "a.mp4", "SOMETHING-ELSE");
@@ -307,12 +307,12 @@ fn undo_is_refused_when_a_renamed_file_is_gone() {
     let temp = temp_dir();
     let dir = temp.path();
     let store = temp_dir();
-    let record = store.path().join("last-rename.json");
+    let record = store.path().join("rename-history.json");
 
     write(dir, "a.mp4", "CONTENT-A");
     write(dir, "b.mp4", "CONTENT-B");
     let renamed = rename_two(dir);
-    save_undo_to(&record, dir, &renamed).expect("record");
+    save_history_to(&record, dir, &renamed).expect("record");
 
     fs::remove_file(dir.join("1 - 60fps.mp4")).expect("remove fixture");
 
@@ -328,7 +328,7 @@ fn undo_is_refused_when_a_renamed_file_is_gone() {
 #[test]
 fn undo_without_a_record_is_an_error() {
     let store = temp_dir();
-    let record = store.path().join("last-rename.json");
+    let record = store.path().join("rename-history.json");
 
     let outcome = undo_from(&record, true);
 
@@ -341,12 +341,12 @@ fn undo_requires_confirmation() {
     let temp = temp_dir();
     let dir = temp.path();
     let store = temp_dir();
-    let record = store.path().join("last-rename.json");
+    let record = store.path().join("rename-history.json");
 
     write(dir, "a.mp4", "CONTENT-A");
     write(dir, "b.mp4", "CONTENT-B");
     let renamed = rename_two(dir);
-    save_undo_to(&record, dir, &renamed).expect("record");
+    save_history_to(&record, dir, &renamed).expect("record");
 
     assert!(undo_from(&record, false).is_err());
     assert_eq!(names(dir), vec!["1 - 60fps.mp4", "2 - 30fps.mp4"]);
@@ -382,8 +382,8 @@ fn renames_a_subfolder_take_where_it_lives() {
 
     // The record knows where each file lives, so undo can put both names back.
     let store = temp_dir();
-    let record = store.path().join("last-rename.json");
-    save_undo_to(&record, root, &report).expect("record");
+    let record = store.path().join("rename-history.json");
+    save_history_to(&record, root, &report).expect("record");
     let undone = undo_from(&record, true).expect("undo");
 
     assert_eq!(undone.renamed.len(), 2);
@@ -515,17 +515,17 @@ fn a_rename_that_moved_nothing_keeps_the_previous_record() {
     let temp = temp_dir();
     let dir = temp.path();
     let store = temp_dir();
-    let record = store.path().join("last-rename.json");
+    let record = store.path().join("rename-history.json");
 
     write(dir, "a.mp4", "CONTENT-A");
     write(dir, "b.mp4", "CONTENT-B");
     let renamed = rename_two(dir);
-    save_undo_to(&record, dir, &renamed).expect("record");
+    save_history_to(&record, dir, &renamed).expect("record");
 
     // A plan where every target already matches: nothing moves, so the record
     // must still describe the rename that did.
     let empty = apply(dir, &[entry(dir, "a.mp4", "a.mp4", PlanConflict::Unchanged, ".mp4")], true).expect("no-op");
-    save_undo_to(&record, dir, &empty).expect("no-op record");
+    save_history_to(&record, dir, &empty).expect("no-op record");
 
     assert_eq!(load_undo_from(&record).expect("record").pairs.len(), 2);
 }

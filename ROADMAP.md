@@ -11,7 +11,9 @@ useful, and anything here can be dropped if it makes the safe path less safe.
 * All-or-nothing rename with conflict, duplicate-target and missing-source
   detection.
 * Native folder and `ffprobe` pickers, rescan, MCP config copy, data-folder shortcut.
-* Undo the last rename from inside the app, using the record of what actually moved.
+* Undo a rename from inside the app, one run at a time: the last ten runs are
+  kept beside the settings, so a wrong first pass can be walked back after later
+  ones have moved.
 * Per-folder naming presets: a folder can carry its own template, and every folder
   without one uses the global template.
 * Custom titlebar drawn in Rust, with real glass: aurora and blur shaders in the window and the

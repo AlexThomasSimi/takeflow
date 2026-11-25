@@ -14,11 +14,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    diagnostics_text, effective_template, free_variant, group_by_app, group_into_sessions, journal_path, list_takes, load_journal_from, load_settings_checked,
-    load_undo_from, now_ms, preset_for, preview_plan, probe_status, read_library_streamed, recover_from, rename_ready_entries, retarget_entry, save_preset,
-    save_settings, save_undo_to, settled_missing, settled_new_takes, stamps_of, undo_last_rename, undo_path, AppGroup, Diagnostics, NumberingScope,
-    PlanConflict, PlanOptions, ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch,
-    UndoRecord, WatchReport,
+    diagnostics_text, effective_template, free_variant, group_by_app, group_into_sessions, history_path, journal_path, list_takes, load_history_from,
+    load_journal_from, load_settings_checked, now_ms, preset_for, preview_plan, probe_status, read_library_streamed, recover_from, rename_ready_entries,
+    retarget_entry, save_history_to, save_preset, save_settings, settled_missing, settled_new_takes, stamps_of, undo_last_rename, AppGroup, Diagnostics,
+    NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings,
+    SettingsPatch, UndoRecord, WatchReport,
 };
 
 enum ScanMessage {
@@ -147,8 +147,10 @@ pub struct Library {
     pub report_is_undo: bool,
     pub mcp_open: bool,
     pub mcp_snippet: Option<String>,
-    /// The rename that can still be undone, as recorded on disk.
+    /// The newest rename that can still be undone, as recorded on disk.
     pub undo: Option<UndoRecord>,
+    /// How many finished renames are recorded, the newest included.
+    pub undo_runs: usize,
     /// The "Undo the last rename?" card is open.
     pub undo_confirm: bool,
     /// A rename whose journal says it never finished, if one is on disk.
@@ -178,6 +180,7 @@ impl Library {
         let loaded = load_settings_checked();
         let settings = loaded.settings;
         let probe = probe_status(settings.ffprobe_path.as_deref());
+        let history = load_history_from(&history_path());
         Self {
             folder: settings.folder.clone(),
             gap: settings.gap_minutes,
@@ -204,7 +207,8 @@ impl Library {
             report_is_undo: false,
             mcp_open: false,
             mcp_snippet: None,
-            undo: load_undo_from(&undo_path()),
+            undo: history.newest().cloned(),
+            undo_runs: history.len(),
             undo_confirm: false,
             recovery: load_journal_from(&journal_path()),
             recover_confirm: false,
@@ -453,11 +457,13 @@ impl Library {
                 ));
                 // Record what actually moved, so the window can offer the way back.
                 if let Some(folder) = self.folder.clone() {
-                    if let Err(error) = save_undo_to(&undo_path(), Path::new(&folder), &report) {
+                    if let Err(error) = save_history_to(&history_path(), Path::new(&folder), &report) {
                         self.toast = Some(Toast::new(format!("Rename done, but undo was not recorded: {error}"), true));
                     }
                 }
-                self.undo = load_undo_from(&undo_path());
+                let history = load_history_from(&history_path());
+                self.undo = history.newest().cloned();
+                self.undo_runs = history.len();
                 self.recovery = load_journal_from(&journal_path());
                 self.start_scan();
                 true
@@ -909,7 +915,9 @@ impl Library {
                 let (restored, failed) = (report.renamed.len(), report.failed.len());
                 self.report = Some(report);
                 self.report_is_undo = true;
-                self.undo = load_undo_from(&undo_path());
+                let history = load_history_from(&history_path());
+                self.undo = history.newest().cloned();
+                self.undo_runs = history.len();
                 self.selected.clear();
                 self.toast = Some(Toast::new(
                     if failed > 0 { format!("Restored {restored} name(s), {failed} failed.") } else { format!("Restored {restored} original name(s).") },
@@ -918,7 +926,9 @@ impl Library {
                 self.start_scan();
             }
             Err(error) => {
-                self.undo = load_undo_from(&undo_path());
+                let history = load_history_from(&history_path());
+                self.undo = history.newest().cloned();
+                self.undo_runs = history.len();
                 self.toast = Some(Toast::new(error, true));
             }
         }

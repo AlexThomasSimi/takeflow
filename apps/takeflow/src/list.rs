@@ -62,12 +62,18 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     } else if library.can_undo() {
         // The dialog is gone, but the rename that just happened can still be undone.
         let count = library.undo.as_ref().map(|record| record.pairs.len()).unwrap_or(0);
-        let detail = format!(
-            "{} file{} back to the name{} before.",
-            count,
-            if count == 1 { " goes" } else { "s go" },
-            if count == 1 { " it had" } else { "s they had" }
-        );
+        let older = library.undo_runs.saturating_sub(1);
+        let detail = if older > 0 {
+            format!(
+                "{} file{} back to the name{} before. {older} earlier rename{} can be undone after this one.",
+                count,
+                if count == 1 { " goes" } else { "s go" },
+                if count == 1 { " it had" } else { "s they had" },
+                if older == 1 { "" } else { "s" }
+            )
+        } else {
+            format!("{} file{} back to the name{} before.", count, if count == 1 { " goes" } else { "s go" }, if count == 1 { " it had" } else { "s they had" })
+        };
         ui.add_space(6.0);
         if theme::banner_action(ui, "The last rename can be undone", &detail, theme::MUTED, Some("Undo"), true) {
             library.request_undo();

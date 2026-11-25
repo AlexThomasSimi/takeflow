@@ -220,10 +220,15 @@ fn undo_view(library: &Library) -> View {
         .map(|pair| Row { from: pair.to.clone(), to: pair.from.clone(), conflict: false, reason: None, path: None, editing: false })
         .collect();
     let more = if count > 5 { Some(format!("and {} more…", count - 5)) } else { None };
+    let older = library.undo_runs.saturating_sub(1);
 
     View {
         title: format!("Undo {count} rename{}?", if count == 1 { "" } else { "s" }),
-        sub: format!("{} · the names these files had before the last rename", folder),
+        sub: if older > 0 {
+            format!("{folder} · {older} earlier rename{} can be undone after this one", if older == 1 { "" } else { "s" })
+        } else {
+            format!("{folder} · the names these files had before the last rename")
+        },
         banner: None,
         rows,
         more,

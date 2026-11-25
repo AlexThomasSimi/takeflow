@@ -33,5 +33,8 @@ pub use settings::{
     apply_patch, config_dir, config_path, effective_template, folder_key, load_checked_from, load_from, load_settings, load_settings_checked, preset_for,
     save_preset, save_settings, save_to, with_preset, LoadedSettings, SettingsPatch,
 };
-pub use undo::{clear_undo_at, load_undo_from, save_undo_to, undo_from, undo_last_rename, undo_path, UndoRecord, UNDO_FILE};
+pub use undo::{
+    clear_undo_at, history_path, load_history_from, load_undo_from, save_history_to, undo_from, undo_last_rename, RenameHistory, UndoRecord, HISTORY_FILE,
+    HISTORY_LIMIT, LEGACY_FILE,
+};
 pub use watch::{list_takes, now_ms, settled_missing, settled_new_takes, stamps_of, TakeStamp, WatchReport, SETTLE_MS};

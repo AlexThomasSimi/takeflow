@@ -93,10 +93,15 @@ folder ──scan──> clips ──group──> sessions ──name──> pla
    between therefore leaves a record: the next start offers to restore those
    names, and a rename refuses to begin while a journal is still pending. The
    restore keeps the same all-or-nothing preflight as undo.
-7. **Undo** (`undo.rs`) records the pairs a rename actually moved and can put
-   those names back. It keeps the same preflight: every renamed file must still
-   be there and no original name may have been taken again, or nothing moves.
-   A finished undo drops the record, so it cannot be applied twice.
+7. **Undo** (`undo.rs`) records the pairs a rename actually moved, keeping the
+   last ten runs in `rename-history.json` beside the settings, oldest first; a
+   run that moved nothing is never recorded. Undo restores the newest run and
+   leaves the ones before it, so pressing it again walks further back. The
+   single `last-rename.json` an older build wrote is read once as the newest run
+   and removed. It keeps the same preflight: every renamed file must still be
+   there and no original name may have been taken again, or nothing moves and
+   the history is untouched. A finished undo drops its run, so it cannot be
+   applied twice.
 8. **Watch** (`watch.rs`) lists the open folder every couple of seconds — paths,
    sizes and modification stamps, no probing — and compares it with the listing
    the last scan produced. A take that is new, or whose size or stamp changed, is
@@ -139,6 +144,7 @@ cannot construct a rename that the core has not already planned.
 
 `crates/takeflow-core/tests/` covers naming, scanning (including the listing
 handed over before probing and sidecar titles), session grouping and titles,
-settings, the watch (new, changed and missing takes) and rename safety
-(conflicts, duplicates, missing sources, partial application, per-take names). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
+settings, the watch (new, changed and missing takes), the rename history and
+rename safety (conflicts, duplicates, missing sources, partial application,
+per-take names). `crates/takeflow-mcp/tests/protocol.rs` covers the MCP request
 shapes. `cargo test --workspace --all-targets` is the only entry point.

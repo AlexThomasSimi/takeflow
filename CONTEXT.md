@@ -130,9 +130,13 @@ with defaults. Do not "helpfully" rewrite that file.
 - A rename is all-or-nothing through temporary names; `apply_rename_plan` counts
   conflicted/unchanged entries as `unchanged` and never overwrites. Do not weaken
   this; new rules need a test in `crates/takeflow-core/tests/rename_safety.rs`.
-- Undo writes `last-rename.json` beside `config.json` in `%APPDATA%\Takeflow`
-  (`TAKEFLOW_CONFIG_DIR` overrides). A run that moved nothing keeps the previous
-  record.
+- Undo keeps the last ten renames in `rename-history.json` beside `config.json`
+  in `%APPDATA%\Takeflow` (`TAKEFLOW_CONFIG_DIR` overrides), oldest first. Each
+  undo restores the newest run and leaves the ones before it, so successive
+  undos walk back through the history; a refused or partly failed undo keeps its
+  run, and a run that moved nothing is not recorded. An older build's single
+  `last-rename.json` is read as the newest run once and removed when the history
+  is written, so an undone run cannot come back from it.
 - Settings are JSON in `%APPDATA%\Takeflow\config.json`; per-folder name presets
   are keyed by `folder_key`, and `effective_template` is the single resolver used
   by preview, rename and MCP.
@@ -205,18 +209,16 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 150 tests, `rust-ui` ahead of `origin`: `0869ecd` (the rename
-journal, the boot recovery card and the Windows path-length preflight),
-`f202ea6` (the probe cache) and the four commits after them — the cache's data,
-per-take naming in the conflict review, the folder watch, and settings that
-survive a bad file — are local and not pushed.
-`origin` still has
-`3f23d83`, so the portable zip in `packaging/windows/`, rebuilt on 2026-11-24
-from that commit, carries the GL switch and the visual fixes but none of the
-newer safety work.
-Backlog order, now that scan performance, removals in the watch and session
-titles are in: search over names, apps and sessions, then keyboard selection in
-the review, then per-folder gap and numbering.
+Version 0.2.3, 170 tests, `rust-ui` ten commits ahead of `origin`: the rename
+journal and recovery card, the probe cache, per-take naming, the folder watch,
+settings that survive a bad file, the listing before probing, recorder-neutral
+copy with `{title}`, and now the rename history are local and not pushed.
+`origin` is at `54d1ffe` (a docs commit already part of this history). The
+portable zip in `packaging/windows/`, rebuilt on 2026-11-24 from `3f23d83`,
+carries the GL switch and the visual fixes but none of the newer work.
+Backlog order, now that scan performance, removals in the watch, session titles,
+`{title}` and multi-step undo are in: search over names, apps and sessions, then
+keyboard selection in the review, then per-folder gap and numbering.
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,
@@ -284,3 +286,20 @@ the first free variant of its template name (`plan::free_variant`: the name,
 then ` (2)`, ` (3)`, skipping what the folder or the rest of the plan claims),
 so the usual collision is one click; the typed name still goes through
 `retarget_entry`. Covered in `tests/settings.rs` and `tests/rename_safety.rs`.
+
+Added 2026-11-25: the app speaks for every recorder, and `{title}` exists. Copy
+and docs no longer call it an OBS organiser — the scanner always took eleven
+extensions from any folder, and app detection already read ShadowPlay, Medal and
+Outplayed names. `{title}` renders the title a take carries (sidecar line, then
+container tag) and falls back to its current file stem, so an ordinary folder of
+videos keeps its names under a template such as `{title} - {n}`; it is a one-time
+pass, since the new name becomes the fallback title. Covered in
+`tests/naming.rs`.
+
+Added 2026-11-25: undo is a history, not one record. `undo.rs` keeps the last ten
+finished renames in `rename-history.json`, oldest first; `undo_from` restores the
+newest run and leaves the ones before it, a refused or partly failed undo keeps
+its run, and a run that moved nothing is never recorded. The window's card and
+banner say how many earlier runs remain, and an older build's `last-rename.json`
+is read once as the newest run and removed when the history is written. Covered in
+`tests/undo_history.rs`; 170 tests.
