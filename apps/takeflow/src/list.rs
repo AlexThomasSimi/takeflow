@@ -404,7 +404,9 @@ fn group_card(
 
             let painter = ui.painter();
             if hover > 0.01 {
-                painter.rect_filled(row, CornerRadius::same(8), Color32::from_white_alpha((12.0 * hover * appear) as u8));
+                // The hover wash grows with the pointer; the selection behind it
+                // stays put, so a chosen row does not breathe.
+                painter.rect_filled(motion::pop(row, hover * 0.5), CornerRadius::same(8), Color32::from_white_alpha((12.0 * hover * appear) as u8));
             }
             if chosen > 0.01 {
                 painter.rect_filled(row, CornerRadius::same(8), Color32::from_rgba_unmultiplied(143, 225, 255, (26.0 * chosen * appear) as u8));

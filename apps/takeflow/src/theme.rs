@@ -177,17 +177,21 @@ struct Painted {
 }
 
 fn paint(painter: &Painter, button: Painted) {
+    // The surface grows a point and a bit under the pointer while the label and
+    // the rect the pointer is tested against stay put, so the button pops rather
+    // than reflowing.
+    let surface = motion::pop(button.rect, button.hover);
     let fill = match button.kind {
         Kind::Primary => motion::mix(ACCENT, Color32::from_rgb(0xa5, 0xe9, 0xff), button.hover),
         Kind::Ghost => Color32::TRANSPARENT,
     };
     if button.enabled {
-        painter.rect_filled(button.rect, CornerRadius::same(9), fill);
+        painter.rect_filled(surface, CornerRadius::same(9), fill);
     }
 
     if button.kind == Kind::Ghost && button.enabled {
         let alpha = (41.0 + 36.0 * button.hover) as u8;
-        painter.rect_stroke(button.rect, CornerRadius::same(9), Stroke::new(1.0, Color32::from_white_alpha(alpha)), StrokeKind::Inside);
+        painter.rect_stroke(surface, CornerRadius::same(9), Stroke::new(1.0, Color32::from_white_alpha(alpha)), StrokeKind::Inside);
     }
 
     let color = if !button.enabled {
@@ -255,12 +259,13 @@ fn chip_with(ui: &mut Ui, label: &str, active: bool, font: FontId) -> bool {
     let chosen = motion::on(ui, response.id.with("active"), active, motion::MICRO);
 
     let painter = ui.painter();
+    let surface = motion::pop(rect, hover.max(chosen * 0.35));
     let rest = motion::mix(Color32::from_white_alpha(18), Color32::from_white_alpha(31), hover);
-    painter.rect_filled(rect, CornerRadius::same(8), motion::mix(rest, ACCENT, chosen));
+    painter.rect_filled(surface, CornerRadius::same(8), motion::mix(rest, ACCENT, chosen));
 
     let border = (26.0 * (1.0 - chosen)) as u8;
     if border > 0 {
-        painter.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(border)), StrokeKind::Inside);
+        painter.rect_stroke(surface, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(border)), StrokeKind::Inside);
     }
 
     let color = motion::mix(motion::mix(MUTED, INK, hover), DEEP, chosen);
@@ -327,9 +332,12 @@ pub fn radio(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let hover = motion::on(ui, response.id.with("hover"), response.hovered(), motion::MICRO);
     let painter = ui.painter();
 
+    // The dot pops out a little under the pointer, the same lean the buttons
+    // have, so a row of radios answers the cursor.
     let center = pos2(rect.left() + 6.5, rect.center().y);
-    painter.circle_filled(center, 6.5, Color32::from_white_alpha(18));
-    painter.circle_stroke(center, 6.5, Stroke::new(1.0, motion::mix(Color32::from_white_alpha(61), ACCENT, chosen)));
+    let radius = 6.5 + 0.9 * hover;
+    painter.circle_filled(center, radius, Color32::from_white_alpha(18));
+    painter.circle_stroke(center, radius, Stroke::new(1.0, motion::mix(Color32::from_white_alpha(61), ACCENT, chosen)));
     if chosen > 0.05 {
         painter.circle_filled(center, 3.0 * chosen, ACCENT);
     }
@@ -346,8 +354,11 @@ pub fn folder_block(ui: &mut Ui, title: &str, path: &str) -> bool {
     let hover = motion::on(ui, response.id, response.hovered(), motion::MICRO);
     let painter = ui.painter();
 
-    painter.rect_filled(rect, CornerRadius::same(10), motion::mix(Color32::from_white_alpha(13), Color32::from_white_alpha(20), hover));
-    painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, Color32::from_white_alpha(23)), StrokeKind::Inside);
+    // A wide surface pops by half as much: the same lean, without its edges
+    // pushing into the panel's padding.
+    let surface = motion::pop(rect, hover * 0.5);
+    painter.rect_filled(surface, CornerRadius::same(10), motion::mix(Color32::from_white_alpha(13), Color32::from_white_alpha(20), hover));
+    painter.rect_stroke(surface, CornerRadius::same(10), Stroke::new(1.0, Color32::from_white_alpha(23)), StrokeKind::Inside);
 
     let inner = rect.shrink2(vec2(10.0, 9.0));
     let title_galley = single_line(painter, title, FontId::proportional(13.0), INK, inner.width());

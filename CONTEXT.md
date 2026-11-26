@@ -336,3 +336,14 @@ count up to what the scan found over 0.45 s; and a dialog card now travels
 past 256 entries" behaviour wrong — with a few hundred rows it cleared every
 frame and would have replayed the ripple forever — so it now drops only the
 entries whose fade is already over. Still 0 CPU-seconds idle.
+
+Added 2026-11-26: hovering pops. `motion::pop(rect, hover)` returns the same
+rectangle grown by `POP` (1.4 pt) around its centre at full hover, and every
+control that had a hover tween now paints its surface from that instead of from
+its own rect: buttons both kinds, chips, the folder block and rows at half the
+growth, the titlebar buttons, the radio dot (its circle grows 0.9 pt) and the
+conflicts in the review card. The rectangle the pointer is tested against is
+untouched, so a surface that grows never steals the hover from the control
+beside it, and the labels do not move — only the surface leans towards the
+cursor. Same trick as the rest of the motion: `animate_bool_with_time`, so it
+costs nothing once the pointer has landed.

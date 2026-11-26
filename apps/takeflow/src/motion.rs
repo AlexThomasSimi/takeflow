@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use eframe::egui::{self, Color32, Id};
+use eframe::egui::{self, Color32, Id, Rect};
 
 /// Hover and press: fast enough that it reads as a direct response.
 pub const MICRO: f32 = 0.11;
@@ -32,6 +32,10 @@ pub const RISE: f32 = 6.0;
 /// A dialog card travels further than a banner: it is the whole surface
 /// arriving, so the last points of the move are what say it came from behind.
 pub const LIFT: f32 = 14.0;
+
+/// How far a surface grows at full hover, in points. Small on purpose: the
+/// effect is a control leaning towards the pointer, not a jelly button.
+pub const POP: f32 = 1.4;
 
 /// The gap between one row's entrance and the next. A card of takes arrives as
 /// a short ripple down the list instead of all at once, and the whole ripple is
@@ -58,6 +62,14 @@ pub fn reduce() -> bool {
 pub fn ease_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
+}
+
+/// The rectangle a surface paints at `hover` (0..1): the same shape, a touch
+/// larger around its centre, so a pointer landing on it reads as a small pop.
+/// The rect the pointer was tested against does not change, so the growing edge
+/// never steals the hover from a neighbour.
+pub fn pop(rect: Rect, hover: f32) -> Rect {
+    rect.expand(POP * hover.clamp(0.0, 1.0))
 }
 
 /// One colour mixed into another, alpha included, for hover fills and borders.

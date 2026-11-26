@@ -325,7 +325,8 @@ fn window_button(ui: &mut egui::Ui, id: &str, center_x: f32, center_y: f32, glyp
     let hover = motion::on(ui, response.id, response.hovered(), motion::MICRO);
     if hover > 0.01 {
         let fill = if closing { Color32::from_rgb(0xc8, 0x3c, 0x3c) } else { Color32::from_white_alpha(26) };
-        painter.rect_filled(rect, CornerRadius::same(8), Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), (fill.a() as f32 * hover) as u8));
+        let surface = motion::pop(rect, hover);
+        painter.rect_filled(surface, CornerRadius::same(8), Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), (fill.a() as f32 * hover) as u8));
     }
 
     let color = motion::mix(theme::MUTED, theme::INK, hover);

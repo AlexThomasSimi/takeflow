@@ -376,7 +376,8 @@ fn entry_row(ui: &mut Ui, width: f32, row: &Row) -> bool {
         let hover = motion::on(ui, response.id, response.hovered() || row.editing, motion::MICRO);
         if hover > 0.01 {
             let alpha = (12.0 + 14.0 * if row.editing { 1.0 } else { 0.0 }) * hover;
-            ui.painter().rect_filled(rect.expand2(vec2(5.0, 2.0)), CornerRadius::same(6), Color32::from_white_alpha(alpha as u8));
+            let surface = motion::pop(rect.expand2(vec2(5.0, 2.0)), hover);
+            ui.painter().rect_filled(surface, CornerRadius::same(6), Color32::from_white_alpha(alpha as u8));
         }
     }
 
