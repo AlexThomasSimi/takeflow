@@ -134,6 +134,11 @@ pub struct Settings {
     pub name_template: String,
     pub numbering: NumberingScope,
     pub ffprobe_path: Option<String>,
+    /// Whether every transition in the window lands instantly. Saved, because a
+    /// machine that cannot keep up should not have to say so again every launch,
+    /// and because a settings file written before the switch existed must keep
+    /// the transitions it already had.
+    pub reduce_motion: bool,
     /// Per-folder templates, keyed by `folder_key`. Empty means every folder
     /// uses `name_template`, which is also what a settings file written before
     /// presets existed loads as.
@@ -149,6 +154,7 @@ impl Default for Settings {
             name_template: DEFAULT_TEMPLATE.to_string(),
             numbering: NumberingScope::Global,
             ffprobe_path: None,
+            reduce_motion: false,
             presets: BTreeMap::new(),
         }
     }

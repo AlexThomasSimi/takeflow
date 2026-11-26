@@ -10,6 +10,7 @@
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Rect, RichText, Sense, Shadow, Stroke, Ui};
 use takeflow_core::{preview_recovery, PlanConflict, PlanEntry, RenameReport};
 
+use crate::motion::{self, Motion};
 use crate::state::{Library, RenameScope, RetargetDraft};
 use crate::theme;
 
@@ -50,21 +51,26 @@ struct View {
     finished: bool,
 }
 
-pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect) {
+pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &mut Motion) {
     if library.rename.is_none() {
+        // Forgotten while closed, so the card fades in again the next time it is
+        // opened rather than starting at full strength for the rest of the session.
+        motion.enter(ctx, Id::unique("rename-card"), false, motion::ENTER);
         return;
     }
+
+    let enter = motion.enter(ctx, Id::unique("rename-card"), true, motion::ENTER);
 
     // Dim everything and swallow clicks so the window underneath is inert.
     egui::Area::new(Id::unique("rename-dim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha(150));
+        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha((150.0 * enter) as u8));
     });
 
     let mut action = egui::Area::new(Id::unique("rename-card"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .show(ctx, |ui| card(ui, library))
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::RISE))
+        .show(ctx, |ui| card(ui, library, motion))
         .inner;
 
     if matches!(action, Action::None) {
@@ -90,27 +96,30 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect) {
     }
 }
 
-fn card(ui: &mut Ui, library: &mut Library) -> Action {
+fn card(ui: &mut Ui, library: &mut Library, motion: &mut Motion) -> Action {
     let view = view(library);
-    render(ui, &view, library.rename_draft())
+    render(ui, &view, library.rename_draft(), motion)
 }
 
 /// The undo card: same frame and rows as the rename dialog, over the pairs the
 /// last rename recorded rather than a fresh plan.
-pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect) {
+pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &mut Motion) {
     if !library.undo_confirm {
+        motion.enter(ctx, Id::unique("undo-card"), false, motion::ENTER);
         return;
     }
 
+    let enter = motion.enter(ctx, Id::unique("undo-card"), true, motion::ENTER);
+
     egui::Area::new(Id::unique("undo-dim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha(150));
+        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha((150.0 * enter) as u8));
     });
 
     let mut action = egui::Area::new(Id::unique("undo-card"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .show(ctx, |ui| render(ui, &undo_view(library), None))
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::RISE))
+        .show(ctx, |ui| render(ui, &undo_view(library), None, motion))
         .inner;
 
     if matches!(action, Action::None) {
@@ -131,20 +140,23 @@ pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect) {
 
 /// The restore card: what an interrupted rename would put back, from the journal
 /// it left on disk.
-pub fn show_recover(ctx: &egui::Context, library: &mut Library, screen: Rect) {
+pub fn show_recover(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &mut Motion) {
     if !library.recover_confirm {
+        motion.enter(ctx, Id::unique("recover-card"), false, motion::ENTER);
         return;
     }
 
+    let enter = motion.enter(ctx, Id::unique("recover-card"), true, motion::ENTER);
+
     egui::Area::new(Id::unique("recover-dim")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
         ui.allocate_exact_size(screen.size(), Sense::click_and_drag());
-        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha(150));
+        ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha((150.0 * enter) as u8));
     });
 
     let mut action = egui::Area::new(Id::unique("recover-card"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .show(ctx, |ui| render(ui, &recovery_view(library), None))
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::RISE))
+        .show(ctx, |ui| render(ui, &recovery_view(library), None, motion))
         .inner;
 
     if matches!(action, Action::None) {
@@ -240,7 +252,7 @@ fn undo_view(library: &Library) -> View {
     }
 }
 
-fn render(ui: &mut Ui, view: &View, draft: Option<&mut RetargetDraft>) -> Action {
+fn render(ui: &mut Ui, view: &View, draft: Option<&mut RetargetDraft>, motion: &mut Motion) -> Action {
     let mut action = Action::None;
 
     ui.set_width(WIDTH);
@@ -261,7 +273,7 @@ fn render(ui: &mut Ui, view: &View, draft: Option<&mut RetargetDraft>) -> Action
 
             if let Some((title, detail, tone)) = view.banner.as_ref() {
                 ui.add_space(12.0);
-                theme::banner(ui, title, detail, *tone);
+                theme::banner(ui, motion, title, detail, *tone);
             }
 
             if !view.rows.is_empty() {
@@ -360,9 +372,12 @@ fn entry_row(ui: &mut Ui, width: f32, row: &Row) -> bool {
         ui.allocate_exact_size(vec2(width, if row.reason.is_some() { 34.0 } else { 20.0 }), if row.path.is_some() { Sense::click() } else { Sense::hover() });
 
     // A blocked row is a control: hovering and the one being typed say so.
-    if row.editing || (row.path.is_some() && response.hovered()) {
-        let alpha = if row.editing { 26 } else { 12 };
-        ui.painter().rect_filled(rect.expand2(vec2(5.0, 2.0)), CornerRadius::same(6), Color32::from_white_alpha(alpha));
+    if row.path.is_some() {
+        let hover = motion::on(ui, response.id, response.hovered() || row.editing, motion::MICRO);
+        if hover > 0.01 {
+            let alpha = (12.0 + 14.0 * if row.editing { 1.0 } else { 0.0 }) * hover;
+            ui.painter().rect_filled(rect.expand2(vec2(5.0, 2.0)), CornerRadius::same(6), Color32::from_white_alpha(alpha as u8));
+        }
     }
 
     let painter = ui.painter().with_clip_rect(rect);

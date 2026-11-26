@@ -1,0 +1,123 @@
+//! Motion: how long a change takes, how it eases, and the switch that turns it
+//! off.
+//!
+//! The window is immediate-mode, so any frame it draws rebuilds the sidebar, the
+//! library and the glass in full. That makes motion worth having only when it is
+//! short and stops by itself, and two things here enforce it. `on` rides egui's
+//! own animation state, which asks for a repaint only while a value sits between
+//! its ends. `Motion::enter` is a one-shot fade that asks for nothing once it has
+//! landed. Nothing in this file polls a clock on a schedule, so an idle window
+//! paints no frames at all.
+//!
+//! The galleries this look was taken from (reactbits, Aceternity, Untitled UI)
+//! are React components and there is no webview here, so what is borrowed is the
+//! timing and the restraint: a short fade, a few points of travel, a colour that
+//! eases instead of snapping.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use eframe::egui::{self, Color32, Id};
+
+/// Hover and press: fast enough that it reads as a direct response.
+pub const MICRO: f32 = 0.11;
+/// A banner, a toast, a row settling into place.
+pub const STANDARD: f32 = 0.16;
+/// A whole surface arriving, such as the dialog card.
+pub const ENTER: f32 = 0.22;
+
+/// How far a banner or toast travels while it arrives, in points.
+pub const RISE: f32 = 6.0;
+
+static REDUCE: AtomicBool = AtomicBool::new(false);
+
+/// Whether every transition lands instantly.
+///
+/// Set once per frame from the saved setting. A static keeps the hand-painted
+/// helpers from carrying the preference through every signature; it is one
+/// relaxed atomic read per control per frame.
+pub fn set_reduce(reduce: bool) {
+    REDUCE.store(reduce, Ordering::Relaxed);
+}
+
+pub fn reduce() -> bool {
+    REDUCE.load(Ordering::Relaxed)
+}
+
+/// The easing every transition shares: quick to leave, slow to land, so the
+/// frames the eye waits on are the cheap ones.
+pub fn ease_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// One colour mixed into another, alpha included, for hover fills and borders.
+pub fn mix(from: Color32, to: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let channel = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
+    Color32::from_rgba_unmultiplied(channel(from.r(), to.r()), channel(from.g(), to.g()), channel(from.b(), to.b()), channel(from.a(), to.a()))
+}
+
+/// How "on" a control is: 0 when it is not, 1 when it is, easing between them.
+///
+/// egui keeps the animation under `id` and asks for a repaint only while the
+/// value is in flight, which is what makes a hover cost nothing at rest.
+pub fn on(ui: &egui::Ui, id: Id, value: bool, time: f32) -> f32 {
+    if reduce() || time <= 0.0 {
+        return f32::from(u8::from(value));
+    }
+    ease_out(ui.ctx().animate_bool_with_time(id, value, time))
+}
+
+/// A one-shot entrance, shared by anything that appears on its own.
+pub struct Motion {
+    /// When each `id` was first seen, so a fade is measured from the frame it
+    /// started rather than from a clock running for the whole session.
+    started: HashMap<Id, f64>,
+    /// Mirrors the saved setting, so `enter` can land instantly without reading
+    /// the atomic twice.
+    pub reduce: bool,
+}
+
+impl Motion {
+    pub fn new() -> Self {
+        Self { started: HashMap::new(), reduce: reduce() }
+    }
+
+    /// 0 on the frame the thing appears, easing to 1 over `time` and staying
+    /// there. `present = false` forgets the start, so a banner that comes back
+    /// animates again instead of snapping in at full strength.
+    ///
+    /// Only the frames in between ask for a repaint: once the value lands,
+    /// nothing here wakes the window.
+    pub fn enter(&mut self, ctx: &egui::Context, id: Id, present: bool, time: f32) -> f32 {
+        if !present {
+            self.started.remove(&id);
+            return 0.0;
+        }
+        if self.reduce || reduce() || time <= 0.0 {
+            return 1.0;
+        }
+
+        let now = ctx.input(|input| input.time);
+        // A session that opens a few hundred banners has nothing to remember
+        // about the oldest ones, and clearing cannot repeat a fade that is
+        // already over.
+        if self.started.len() > 256 {
+            self.started.clear();
+        }
+        let start = *self.started.entry(id).or_insert(now);
+
+        let t = (((now - start) as f32) / time).clamp(0.0, 1.0);
+        if t < 1.0 {
+            ctx.request_repaint();
+        }
+        ease_out(t)
+    }
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self::new()
+    }
+}

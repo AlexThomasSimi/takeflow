@@ -12,6 +12,7 @@ fn custom() -> Settings {
         name_template: "{session}.{n} - {fps}fps".to_string(),
         numbering: NumberingScope::Session,
         ffprobe_path: Some("C:\\ffmpeg\\bin\\ffprobe.exe".to_string()),
+        reduce_motion: false,
         presets: Default::default(),
     }
 }
@@ -24,6 +25,7 @@ fn missing_fields_fall_back_to_defaults() {
         name_template: "no token".to_string(),
         numbering: NumberingScope::Global,
         ffprobe_path: Some(String::new()),
+        reduce_motion: false,
         presets: Default::default(),
     });
     assert_eq!(settings.folder, None);
@@ -213,4 +215,20 @@ fn load_returns_none_for_missing_or_broken_files() {
     let broken = temp.path().join("broken.json");
     std::fs::write(&broken, "{ not json").expect("write");
     assert!(load_from(&broken).is_none());
+}
+
+#[test]
+fn reduced_motion_is_saved_and_an_older_file_keeps_full_motion() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    // A settings file written before the switch existed has no key for it.
+    fs::write(&path, "{\"folder\": \"C:/clips\"}").expect("write");
+    assert!(!load_checked_from(&path).settings.reduce_motion, "an older file keeps its transitions");
+
+    let patched = apply_patch(custom(), SettingsPatch { reduce_motion: Some(true), ..Default::default() });
+    assert!(patched.reduce_motion, "the patch turns transitions off");
+    assert_eq!(patched.gap_minutes, 30, "and leaves the rest of the settings alone");
+
+    save_to(&path, &patched).expect("save");
+    assert!(load_from(&path).expect("load").reduce_motion, "the switch survives a restart");
 }

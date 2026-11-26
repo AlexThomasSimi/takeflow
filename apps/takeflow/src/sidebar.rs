@@ -343,6 +343,12 @@ fn about_card(ui: &mut Ui, library: &mut Library) {
                     ui.ctx().copy_text(diagnostics);
                     library.notice("Diagnostics copied to the clipboard.", false);
                 }
+                // The switch every transition in the window reads. Saved with the
+                // rest of the settings, so it survives a restart.
+                let label = if library.settings.reduce_motion { "Motion · off" } else { "Motion · full" };
+                if theme::button(ui, label, theme::Kind::Ghost, true, true) {
+                    library.set_reduce_motion(!library.settings.reduce_motion);
+                }
             });
         });
 

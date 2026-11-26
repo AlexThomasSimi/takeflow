@@ -33,7 +33,7 @@ export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
 - Debug build of the app: ~40 s first time, ~9 s incremental.
-- `cargo test --workspace --all-targets`: 162 tests, ~5 s once compiled.
+- `cargo test --workspace --all-targets`: 171 tests, ~5 s once compiled.
 - Release profile is `lto = true`, `opt-level = "s"`, `strip = true`; the window
   binary is ~10.8 MB, `takeflow-mcp.exe` ~0.7 MB.
 - ffprobe: Gyan FFmpeg build under `%LOCALAPPDATA%\Microsoft\WinGet\Packages\...`;
@@ -209,7 +209,7 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 170 tests, `rust-ui` ten commits ahead of `origin`: the rename
+Version 0.2.3, 171 tests, `rust-ui` eleven commits ahead of `origin`: the rename
 journal and recovery card, the probe cache, per-take naming, the folder watch,
 settings that survive a bad file, the listing before probing, recorder-neutral
 copy with `{title}`, and now the rename history are local and not pushed.
@@ -303,3 +303,21 @@ its run, and a run that moved nothing is never recorded. The window's card and
 banner say how many earlier runs remain, and an older build's `last-rename.json`
 is read once as the newest run and removed when the history is written. Covered in
 `tests/undo_history.rs`; 170 tests.
+
+Added 2026-11-26: the window has motion, and it costs nothing at rest.
+`apps/takeflow/src/motion.rs` holds the durations (`MICRO` 0.11 s for hover and
+press, `STANDARD` 0.16 s for a banner or toast, `ENTER` 0.22 s for a card), one
+`ease_out` curve, a colour mixer, and `Motion::enter` — a one-shot fade measured
+from the frame a thing first appeared, which asks for a repaint only while it is
+still moving. Hover, selection, chips, checkboxes, radios, the folder block and
+the titlebar buttons ease with `animate_bool_with_time`, so egui stops asking for
+frames the moment the value lands; banners and the toast rise the last 6 points
+as they fade in; a dialog's scrim fades up from nothing and its card settles into
+place. The switch is `reduce_motion` in `config.json` (About card, "Motion ·
+full/off"): it lands every transition instantly and reads as off for a settings
+file that predates the key, so an existing config keeps the transitions it had.
+The galleries the look was drawn from are React components and there is no
+webview here, so only the timing was borrowed. Measured on the release build with
+no folder open: **0.000 CPU-seconds over 10 s idle**, 107 MB working set — an
+idle window paints no frames at all. **Not visually verified**: the timings were
+checked by build, tests and that idle measurement, not by looking at the window.

@@ -56,6 +56,7 @@ pub struct SettingsPatch {
     pub name_template: Option<String>,
     pub numbering: Option<NumberingScope>,
     pub ffprobe_path: Option<String>,
+    pub reduce_motion: Option<bool>,
 }
 
 pub fn normalize(mut settings: Settings) -> Settings {
@@ -144,6 +145,9 @@ pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {
     }
     if let Some(ffprobe) = patch.ffprobe_path {
         settings.ffprobe_path = if ffprobe.trim().is_empty() { None } else { Some(ffprobe) };
+    }
+    if let Some(reduce) = patch.reduce_motion {
+        settings.reduce_motion = reduce;
     }
     normalize(settings)
 }

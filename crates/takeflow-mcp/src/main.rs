@@ -55,6 +55,8 @@ fn settings_patch(args: &Value) -> SettingsPatch {
             _ => None,
         }),
         ffprobe_path: args.get("ffprobePath").and_then(Value::as_str).map(str::to_string),
+        // Motion is the window's own preference; the server never sets it.
+        ..Default::default()
     }
 }
 

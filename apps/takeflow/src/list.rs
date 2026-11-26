@@ -9,10 +9,11 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect
 use takeflow_core::{PlanConflict, PlanEntry, Recording, RenamePlan};
 
 use crate::format;
+use crate::motion::{self, Motion};
 use crate::state::{Library, LibraryView, RenameScope};
 use crate::theme;
 
-pub fn show(ui: &mut Ui, library: &mut Library) {
+pub fn show(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
     head(ui, library);
     toolbar(ui, library);
     if let Some(problem) = library.config_problem.clone() {
@@ -23,13 +24,13 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             takeflow_core::config_path().display()
         );
         ui.add_space(6.0);
-        if theme::banner_action(ui, "Settings could not be loaded", &detail, theme::BAD, Some("Reload"), true) {
+        if theme::banner_action(ui, motion, "Settings could not be loaded", &detail, theme::BAD, Some("Reload"), true) {
             library.reload_config();
         }
     }
     if let Some(error) = library.plan_error.clone() {
         ui.add_space(6.0);
-        theme::banner(ui, "Preview unavailable", &error, theme::BAD);
+        theme::banner(ui, motion, "Preview unavailable", &error, theme::BAD);
     }
     if library.can_recover() {
         // An interrupted rename is more urgent than any report: files may still
@@ -40,7 +41,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             if count == 1 { "" } else { "s" }
         );
         ui.add_space(6.0);
-        if theme::banner_action(ui, "A rename was interrupted", &detail, theme::WARN, Some("Restore"), true) {
+        if theme::banner_action(ui, motion, "A rename was interrupted", &detail, theme::WARN, Some("Restore"), true) {
             library.request_recover();
         }
     } else if let Some(report) = library.report.clone() {
@@ -56,7 +57,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         };
         ui.add_space(6.0);
         let undo = library.can_undo();
-        if theme::banner_action(ui, &title, &detail, if failed > 0 { theme::WARN } else { theme::OK }, if undo { Some("Undo") } else { None }, undo) {
+        if theme::banner_action(ui, motion, &title, &detail, if failed > 0 { theme::WARN } else { theme::OK }, if undo { Some("Undo") } else { None }, undo) {
             library.request_undo();
         }
     } else if library.can_undo() {
@@ -75,7 +76,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
             format!("{} file{} back to the name{} before.", count, if count == 1 { " goes" } else { "s go" }, if count == 1 { " it had" } else { "s they had" })
         };
         ui.add_space(6.0);
-        if theme::banner_action(ui, "The last rename can be undone", &detail, theme::MUTED, Some("Undo"), true) {
+        if theme::banner_action(ui, motion, "The last rename can be undone", &detail, theme::MUTED, Some("Undo"), true) {
             library.request_undo();
         }
     }
@@ -88,7 +89,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         let title = format!("{count} {takes} {verb} no longer in the folder");
         let detail = "Nothing was removed by Takeflow. A rescan shows what the folder holds now.";
         ui.add_space(6.0);
-        if theme::banner_action(ui, &title, detail, theme::WARN, Some("Rescan"), true) {
+        if theme::banner_action(ui, motion, &title, detail, theme::WARN, Some("Rescan"), true) {
             library.rescan();
         }
     }
@@ -101,7 +102,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
         let title = format!("{count} new or changed {takes} since the scan");
         let detail = format!("Nothing has been renamed. Preview the names Takeflow would give {them}, then confirm what moves.");
         ui.add_space(6.0);
-        if theme::banner_action(ui, &title, &detail, theme::ACCENT, Some("Preview"), true) {
+        if theme::banner_action(ui, motion, &title, &detail, theme::ACCENT, Some("Preview"), true) {
             library.review_new_takes();
         }
     }
@@ -110,7 +111,7 @@ pub fn show(ui: &mut Ui, library: &mut Library) {
     egui::ScrollArea::vertical().id_salt("takeflow-library").auto_shrink([false; 2]).show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(0.0, 10.0);
         ui.set_width(ui.available_width());
-        list_body(ui, library);
+        list_body(ui, library, motion);
     });
 }
 
@@ -206,9 +207,9 @@ fn toolbar(ui: &mut Ui, library: &mut Library) {
     });
 }
 
-fn list_body(ui: &mut Ui, library: &mut Library) {
+fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
     if library.scanning && library.recordings.is_empty() {
-        empty(ui, "Reading your folder…", "Scanning video files and reading metadata with ffprobe.", None, library);
+        empty(ui, "Reading your folder…", "Scanning video files and reading metadata with ffprobe.", None, library, motion);
         return;
     }
 
@@ -231,7 +232,7 @@ fn list_body(ui: &mut Ui, library: &mut Library) {
                 ),
             )
         };
-        empty(ui, &title, &body, Some(if has_folder { "Choose a different folder" } else { "Choose recording folder" }), library);
+        empty(ui, &title, &body, Some(if has_folder { "Choose a different folder" } else { "Choose recording folder" }), library, motion);
         return;
     }
 
@@ -369,15 +370,22 @@ fn group_card(
                 actions.push((recording.path.clone(), !is_selected));
             }
 
+            // Both states ease: the row's own hover, and the selection behind
+            // it. Neither is drawn at all at zero, so a resting list paints the
+            // same pixels it always did.
+            let hover = motion::on(ui, response.id, response.hovered() && !is_selected, motion::MICRO);
+            let chosen = motion::on(ui, response.id.with("selected"), is_selected, motion::MICRO);
+
             let painter = ui.painter();
-            if is_selected {
-                painter.rect_filled(row, CornerRadius::same(8), Color32::from_rgba_unmultiplied(143, 225, 255, 26));
-            } else if response.hovered() {
-                painter.rect_filled(row, CornerRadius::same(8), Color32::from_white_alpha(12));
+            if hover > 0.01 {
+                painter.rect_filled(row, CornerRadius::same(8), Color32::from_white_alpha((12.0 * hover) as u8));
+            }
+            if chosen > 0.01 {
+                painter.rect_filled(row, CornerRadius::same(8), Color32::from_rgba_unmultiplied(143, 225, 255, (26.0 * chosen) as u8));
             }
 
             let box_rect = Rect::from_center_size(pos2(row.left() + columns.x[0] + columns.w[0] / 2.0, row.center().y), vec2(15.0, 15.0));
-            theme::paint_checkbox(painter, box_rect, is_selected, false);
+            theme::paint_checkbox(painter, box_rect, is_selected, false, chosen);
 
             row_cells(painter, &columns, row, recording, plan.get(recording.path.as_str()).copied(), folder);
         }
@@ -456,43 +464,48 @@ impl Columns {
     }
 }
 
-fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &mut Library) {
+fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &mut Library, motion: &mut Motion) {
     let width = ui.available_width();
     let height = ui.available_height().max(360.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let center_x = rect.center().x;
 
+    // One entrance, badge first: an empty folder fades up instead of replacing
+    // the last screen between two frames.
+    let enter = motion.enter(ui.ctx(), ui.scope_id().with(("empty", title)), true, motion::ENTER);
+    let rise = (1.0 - enter) * motion::RISE;
+
     let (body_height, title_height) = {
         let painter = ui.painter();
 
-        let badge_center = pos2(center_x, rect.top() + 74.0);
-        painter.circle_filled(badge_center, 26.0, Color32::from_rgba_unmultiplied(143, 225, 255, 41));
-        painter.circle_stroke(badge_center, 26.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(143, 225, 255, 56)));
+        let badge_center = pos2(center_x, rect.top() + 74.0 + rise);
+        painter.circle_filled(badge_center, 26.0, Color32::from_rgba_unmultiplied(143, 225, 255, (41.0 * enter) as u8));
+        painter.circle_stroke(badge_center, 26.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(143, 225, 255, (56.0 * enter) as u8)));
         painter.add(egui::Shape::convex_polygon(
             vec![
                 pos2(badge_center.x - 3.5, badge_center.y - 7.0),
                 pos2(badge_center.x + 7.0, badge_center.y),
                 pos2(badge_center.x - 3.5, badge_center.y + 7.0),
             ],
-            theme::ACCENT,
+            theme::ACCENT.gamma_multiply(enter),
             egui::Stroke::NONE,
         ));
 
         let title_galley = painter.layout_no_wrap(title.to_owned(), FontId::proportional(19.0), theme::INK);
-        painter.galley(pos2(center_x - title_galley.size().x / 2.0, rect.top() + 118.0), title_galley.clone(), theme::INK);
+        painter.galley(pos2(center_x - title_galley.size().x / 2.0, rect.top() + 118.0 + rise), title_galley.clone(), theme::INK.gamma_multiply(enter));
 
         let body_width = width.min(520.0);
         let mut job = egui::text::LayoutJob::default();
         job.append(body, 0.0, egui::TextFormat { font_id: FontId::proportional(12.0), color: theme::MUTED, line_height: Some(19.0), ..Default::default() });
         job.wrap = egui::text::TextWrapping { max_width: body_width, max_rows: usize::MAX, break_anywhere: false, overflow_character: None };
         let body_galley = painter.layout_job(job);
-        let body_top = rect.top() + 118.0 + title_galley.size().y + 12.0;
-        painter.galley(pos2(center_x - body_galley.size().x / 2.0, body_top), body_galley.clone(), theme::MUTED);
+        let body_top = rect.top() + 118.0 + rise + title_galley.size().y + 12.0;
+        painter.galley(pos2(center_x - body_galley.size().x / 2.0, body_top), body_galley.clone(), theme::MUTED.gamma_multiply(enter));
 
         (body_galley.size().y, title_galley.size().y)
     };
 
-    let action_top = rect.top() + 118.0 + title_height + 12.0 + body_height + 22.0;
+    let action_top = rect.top() + 118.0 + rise + title_height + 12.0 + body_height + 22.0;
     if let Some(label) = action {
         if theme::button_at(ui, pos2(center_x, action_top + 15.0), label, theme::Kind::Primary, false) {
             if let Some(picked) = rfd::FileDialog::new().set_title("Choose your recording folder").pick_folder() {
@@ -504,5 +517,5 @@ fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &m
     let foot = "Read-only scan · Session grouping · Safe two-step rename · MCP automation";
     let painter = ui.painter();
     let foot_galley = painter.layout_no_wrap(foot.to_owned(), FontId::proportional(10.5), theme::FAINT);
-    painter.galley(pos2(center_x - foot_galley.size().x / 2.0, action_top + 52.0), foot_galley, theme::FAINT);
+    painter.galley(pos2(center_x - foot_galley.size().x / 2.0, action_top + 52.0), foot_galley, theme::FAINT.gamma_multiply(enter));
 }

@@ -16,6 +16,7 @@ mod format;
 mod glass;
 mod list;
 mod modal;
+mod motion;
 mod shaders;
 mod sidebar;
 mod state;
@@ -150,12 +151,15 @@ struct Takeflow {
     glass: glass::Glass,
     backdrop: Option<backdrop::Backdrop>,
     library: Library,
+    /// The window's own motion state: which fades are in flight. Cheap, and
+    /// dropped with the window.
+    motion: motion::Motion,
     booted: bool,
 }
 
 impl Takeflow {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self { glass: glass::Glass::new(cc), backdrop: None, library: Library::new(), booted: false }
+        Self { glass: glass::Glass::new(cc), backdrop: None, library: Library::new(), motion: motion::Motion::new(), booted: false }
     }
 
     fn titlebar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) {
@@ -215,16 +219,22 @@ impl Takeflow {
         window_button(ui, "window-close", bar.right() - 24.0, bar.center().y, Glyph::Close, |ctx| ctx.send_viewport_cmd(egui::ViewportCommand::Close));
     }
 
-    fn toast(&self, ui: &mut egui::Ui, screen: Rect) {
+    fn toast(&mut self, ui: &mut egui::Ui, screen: Rect) {
         let Some(toast) = self.library.toast.as_ref() else {
+            // Forgotten while no toast is up, so the next message fades in again.
+            self.motion.enter(ui.ctx(), ui.scope_id().with("takeflow-toast"), false, motion::ENTER);
             return;
         };
+
+        // The toast rises the last few points as it fades in. The id carries the
+        // text, so a second message animates while the first one goes.
+        let enter = self.motion.enter(ui.ctx(), ui.scope_id().with(("takeflow-toast", toast.text.as_str())), true, motion::ENTER);
         let painter = ui.painter();
-        let color = if toast.bad { theme::BAD } else { theme::INK };
+        let color = if toast.bad { theme::BAD } else { theme::INK }.gamma_multiply(enter);
         let galley = theme::single_line(painter, &toast.text, FontId::proportional(11.5), color, (screen.width() * 0.6).max(120.0));
-        let rect = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 44.0), vec2(galley.size().x + 28.0, 34.0));
-        painter.rect_filled(rect, CornerRadius::same(11), Color32::from_rgba_unmultiplied(4, 8, 14, 235));
-        painter.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, Color32::from_white_alpha(36)), StrokeKind::Inside);
+        let rect = Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 44.0 + (1.0 - enter) * motion::RISE), vec2(galley.size().x + 28.0, 34.0));
+        painter.rect_filled(rect, CornerRadius::same(11), Color32::from_rgba_unmultiplied(4, 8, 14, (235.0 * enter) as u8));
+        painter.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, Color32::from_white_alpha((36.0 * enter) as u8)), StrokeKind::Inside);
         painter.galley(pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0), galley, color);
     }
 }
@@ -256,6 +266,11 @@ impl eframe::App for Takeflow {
         self.titlebar(ui, &ctx, titlebar);
 
         self.library.poll();
+        // One switch for every transition in the window, read from the saved
+        // setting once per frame.
+        motion::set_reduce(self.library.settings.reduce_motion);
+        self.motion.reduce = self.library.settings.reduce_motion;
+
         if self.library.busy() || self.library.toast.is_some() {
             ctx.request_repaint_after(Duration::from_millis(120));
         } else if self.library.watching() {
@@ -277,7 +292,9 @@ impl eframe::App for Takeflow {
         // .content { padding: 2px 22px 10px }
         let content_inner =
             Rect::from_min_max(pos2(content_rect.left() + 22.0, content_rect.top() + 2.0), pos2(content_rect.right() - 22.0, content_rect.bottom() - 10.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(content_inner), |ui| list::show(ui, &mut self.library));
+        let library = &mut self.library;
+        let motion = &mut self.motion;
+        ui.scope_builder(egui::UiBuilder::new().max_rect(content_inner), |ui| list::show(ui, library, motion));
 
         self.toast(ui, screen);
 
@@ -285,9 +302,9 @@ impl eframe::App for Takeflow {
         if self.library.rename.is_some() {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
-        modal::show(&ctx, &mut self.library, screen);
-        modal::show_undo(&ctx, &mut self.library, screen);
-        modal::show_recover(&ctx, &mut self.library, screen);
+        modal::show(&ctx, &mut self.library, screen, &mut self.motion);
+        modal::show_undo(&ctx, &mut self.library, screen, &mut self.motion);
+        modal::show_recover(&ctx, &mut self.library, screen, &mut self.motion);
     }
 }
 
@@ -305,12 +322,13 @@ fn window_button(ui: &mut egui::Ui, id: &str, center_x: f32, center_y: f32, glyp
     let painter = ui.painter();
 
     let closing = matches!(glyph, Glyph::Close);
-    if response.hovered() {
+    let hover = motion::on(ui, response.id, response.hovered(), motion::MICRO);
+    if hover > 0.01 {
         let fill = if closing { Color32::from_rgb(0xc8, 0x3c, 0x3c) } else { Color32::from_white_alpha(26) };
-        painter.rect_filled(rect, CornerRadius::same(8), fill);
+        painter.rect_filled(rect, CornerRadius::same(8), Color32::from_rgba_unmultiplied(fill.r(), fill.g(), fill.b(), (fill.a() as f32 * hover) as u8));
     }
 
-    let color = if response.hovered() { theme::INK } else { theme::MUTED };
+    let color = motion::mix(theme::MUTED, theme::INK, hover);
     let stroke = Stroke::new(1.2, color);
     let center = rect.center();
     match glyph {

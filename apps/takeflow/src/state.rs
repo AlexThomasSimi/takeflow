@@ -657,6 +657,16 @@ impl Library {
         self.view = view;
     }
 
+    /// Turns the window's transitions down to nothing. The window reads the
+    /// saved value once a frame, so the change lands on the next frame.
+    pub fn set_reduce_motion(&mut self, reduce: bool) {
+        if reduce == self.settings.reduce_motion {
+            return;
+        }
+        self.settings.reduce_motion = reduce;
+        self.persist(SettingsPatch { reduce_motion: Some(reduce), ..Default::default() });
+    }
+
     pub fn set_numbering(&mut self, numbering: NumberingScope) {
         if numbering == self.numbering {
             return;
