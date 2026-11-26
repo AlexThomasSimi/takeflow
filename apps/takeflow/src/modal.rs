@@ -69,7 +69,7 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &m
 
     let mut action = egui::Area::new(Id::unique("rename-card"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::RISE))
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::LIFT))
         .show(ctx, |ui| card(ui, library, motion))
         .inner;
 
@@ -118,7 +118,7 @@ pub fn show_undo(ctx: &egui::Context, library: &mut Library, screen: Rect, motio
 
     let mut action = egui::Area::new(Id::unique("undo-card"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::RISE))
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::LIFT))
         .show(ctx, |ui| render(ui, &undo_view(library), None, motion))
         .inner;
 
@@ -155,7 +155,7 @@ pub fn show_recover(ctx: &egui::Context, library: &mut Library, screen: Rect, mo
 
     let mut action = egui::Area::new(Id::unique("recover-card"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::RISE))
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::LIFT))
         .show(ctx, |ui| render(ui, &recovery_view(library), None, motion))
         .inner;
 

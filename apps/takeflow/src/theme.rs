@@ -422,16 +422,19 @@ pub fn banner_action(ui: &mut Ui, motion: &mut motion::Motion, title: &str, deta
     let pad = 12.0;
     let detail_font = FontId::proportional(11.0);
     let action_room = action.map(|_| 90.0).unwrap_or(0.0);
-    let detail_galley = sentence(ui.painter(), detail, detail_font, MUTED, 15.0, width - pad * 2.0 - action_room);
 
+    // How far in the banner is has to be known before anything is laid out: a
+    // galley carries its own colour, so the faded colour goes into the layout
+    // rather than into the paint call, which would be ignored.
+    let enter = motion.enter(ui.ctx(), ui.scope_id().with(("banner", title, detail.len())), true, motion::STANDARD);
+    let tone = tone.gamma_multiply(enter);
+    let text = MUTED.gamma_multiply(enter);
+
+    let detail_galley = sentence(ui.painter(), detail, detail_font, text, 15.0, width - pad * 2.0 - action_room);
     let title_galley = ui.painter().layout_no_wrap(title.to_owned(), FontId::proportional(11.5), tone);
     let height = pad + title_galley.size().y + 1.0 + detail_galley.size().y + pad;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-
-    let enter = motion.enter(ui.ctx(), ui.scope_id().with(("banner", title, detail.len())), true, motion::STANDARD);
     let rect = rect.translate(vec2(0.0, (1.0 - enter) * motion::RISE));
-    let tone = tone.gamma_multiply(enter);
-    let text = MUTED.gamma_multiply(enter);
 
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(11), Color32::from_white_alpha((15.0 * enter) as u8));

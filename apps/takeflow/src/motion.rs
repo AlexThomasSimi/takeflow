@@ -29,6 +29,15 @@ pub const ENTER: f32 = 0.22;
 /// How far a banner or toast travels while it arrives, in points.
 pub const RISE: f32 = 6.0;
 
+/// A dialog card travels further than a banner: it is the whole surface
+/// arriving, so the last points of the move are what say it came from behind.
+pub const LIFT: f32 = 14.0;
+
+/// The gap between one row's entrance and the next. A card of takes arrives as
+/// a short ripple down the list instead of all at once, and the whole ripple is
+/// over before the scan that produced it has finished painting.
+pub const STAGGER: f32 = 0.018;
+
 static REDUCE: AtomicBool = AtomicBool::new(false);
 
 /// Whether every transition lands instantly.
@@ -91,6 +100,13 @@ impl Motion {
     /// Only the frames in between ask for a repaint: once the value lands,
     /// nothing here wakes the window.
     pub fn enter(&mut self, ctx: &egui::Context, id: Id, present: bool, time: f32) -> f32 {
+        self.enter_after(ctx, id, present, time, 0.0)
+    }
+
+    /// `enter`, held back by `delay` seconds, which is how a list staggers: every
+    /// row starts its clock on the same frame and leans in a few milliseconds
+    /// after the one above it.
+    pub fn enter_after(&mut self, ctx: &egui::Context, id: Id, present: bool, time: f32, delay: f32) -> f32 {
         if !present {
             self.started.remove(&id);
             return 0.0;
@@ -100,15 +116,16 @@ impl Motion {
         }
 
         let now = ctx.input(|input| input.time);
-        // A session that opens a few hundred banners has nothing to remember
-        // about the oldest ones, and clearing cannot repeat a fade that is
-        // already over.
-        if self.started.len() > 256 {
-            self.started.clear();
+        // A long list puts one entry in here per row. Dropping the ones whose
+        // fade is already over keeps the map proportional to what is still
+        // moving instead of to the folder's size.
+        if self.started.len() > 512 {
+            self.started.retain(|_, started| now - *started < 2.0);
         }
         let start = *self.started.entry(id).or_insert(now);
 
-        let t = (((now - start) as f32) / time).clamp(0.0, 1.0);
+        let elapsed = (now - start) as f32 - delay.max(0.0);
+        let t = (elapsed.max(0.0) / time).clamp(0.0, 1.0);
         if t < 1.0 {
             ctx.request_repaint();
         }

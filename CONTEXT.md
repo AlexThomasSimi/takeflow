@@ -321,3 +321,18 @@ webview here, so only the timing was borrowed. Measured on the release build wit
 no folder open: **0.000 CPU-seconds over 10 s idle**, 107 MB working set — an
 idle window paints no frames at all. **Not visually verified**: the timings were
 checked by build, tests and that idle measurement, not by looking at the window.
+
+Fixed 2026-11-26: most of that motion could not be seen, and the reason was a
+single egui rule — a galley keeps the colour it was laid out with, so the
+`fallback_color` handed to `painter.galley` is ignored. Every fade that switched
+its text colour at paint time (banners, the empty state, the toast, and the new
+row entrances) was fading only its background, which is a few alpha steps on a
+17% white fill: invisible. The fade now goes into the layout. Three things are
+plainly visible on top of that: a card's takes ripple in, each row starting
+`STAGGER` (18 ms) after the one above and capped near a fifth of a second, keyed
+by path so a rescan does not replay it; the four headings in the library head
+count up to what the scan found over 0.45 s; and a dialog card now travels
+`LIFT` (14 pt) instead of `RISE`. The row ids made `Motion`'s old "clear the map
+past 256 entries" behaviour wrong — with a few hundred rows it cleared every
+frame and would have replayed the ripple forever — so it now drops only the
+entries whose fade is already over. Still 0 CPU-seconds idle.

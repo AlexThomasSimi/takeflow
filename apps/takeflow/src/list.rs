@@ -133,11 +133,22 @@ fn head(ui: &mut Ui, library: &Library) {
 
     let duration: f64 = library.recordings.iter().filter_map(|recording| recording.media.as_ref().and_then(|media| media.duration_sec)).sum();
     let size: u64 = library.recordings.iter().map(|recording| recording.size_bytes).sum();
+
+    // The four numbers count up to what the scan found, so a folder landing
+    // reads as work finishing rather than as four labels swapped between two
+    // frames. egui keeps each value by id and stops asking for frames once it
+    // reaches its target, so a settled window pays one lookup here and nothing
+    // else.
+    let settling = 0.45;
+    let shown_size = settle(ui, "library-size", size as f32, settling) as u64;
+    let shown_runtime = settle(ui, "library-runtime", duration as f32, settling) as f64;
+    let shown_sessions = settle(ui, "library-sessions", library.sessions.len() as f32, settling).round() as usize;
+    let shown_recordings = settle(ui, "library-recordings", library.recordings.len() as f32, settling).round() as usize;
     let stats = [
-        ("SIZE", if size > 0 { format::format_bytes(size) } else { "—".to_string() }),
-        ("RUNTIME", format::format_runtime(duration)),
-        ("SESSIONS", library.sessions.len().to_string()),
-        ("RECORDINGS", library.recordings.len().to_string()),
+        ("SIZE", if size > 0 { format::format_bytes(shown_size) } else { "—".to_string() }),
+        ("RUNTIME", format::format_runtime(shown_runtime.max(0.0))),
+        ("SESSIONS", shown_sessions.to_string()),
+        ("RECORDINGS", shown_recordings.to_string()),
     ];
 
     let mut right = rect.right();
@@ -150,6 +161,12 @@ fn head(ui: &mut Ui, library: &Library) {
         painter.galley(pos2(right - label_galley.size().x, top + 22.0), label_galley, theme::FAINT);
         right -= width + 26.0;
     }
+}
+
+/// A number easing towards `target` over `time`. Keyed by `salt`, so the value
+/// survives the frame and only moves when the target does.
+fn settle(ui: &Ui, salt: &str, target: f32, time: f32) -> f32 {
+    ui.ctx().animate_value_with_time(egui::Id::unique(salt), target, time)
 }
 
 fn toolbar(ui: &mut Ui, library: &mut Library) {
@@ -258,7 +275,7 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                     key: format!("session-{}", session.index),
                     all_selected,
                 };
-                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions);
+                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions, motion);
             }
         }
         LibraryView::Apps => {
@@ -272,7 +289,7 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                     key: format!("app-{}", group.key),
                     all_selected,
                 };
-                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions);
+                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions, motion);
             }
         }
     }
@@ -320,6 +337,7 @@ fn group_card(
     plan: &HashMap<&str, &PlanEntry>,
     folder: Option<&str>,
     actions: &mut Vec<(String, bool)>,
+    motion: &mut Motion,
 ) {
     let (title, range, meta, recordings, key, all_selected) = (&card.title, card.range.clone(), &card.meta, card.recordings, &card.key, card.all_selected);
     let outer = theme::glass(18, egui::Margin { left: 0, right: 0, top: 10, bottom: 12 }).show(ui, |ui| {
@@ -363,12 +381,20 @@ fn group_card(
             theme::tracked(painter, pos2(head.left() + columns.x[index], head.top() + 2.0), label, FontId::proportional(9.0), theme::FAINT, 0.55);
         }
 
-        for recording in recordings {
+        for (index, recording) in recordings.iter().enumerate() {
             let is_selected = selected.contains(&recording.path);
             let (row, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
             if response.clicked() {
                 actions.push((recording.path.clone(), !is_selected));
             }
+
+            // A take arrives with a short ripple: every row starts its clock on
+            // the same frame and leans in a few milliseconds after the one above
+            // it, so a card fades in top-to-bottom instead of blinking into
+            // place. Keyed by path, so rescanning the same folder does not replay
+            // it, and `STAGGER` caps the whole ripple near a fifth of a second.
+            let appear =
+                motion.enter_after(ui.ctx(), ui.scope_id().with(("row", recording.path.as_str())), true, motion::STANDARD, index as f32 * motion::STAGGER);
 
             // Both states ease: the row's own hover, and the selection behind
             // it. Neither is drawn at all at zero, so a resting list paints the
@@ -378,64 +404,71 @@ fn group_card(
 
             let painter = ui.painter();
             if hover > 0.01 {
-                painter.rect_filled(row, CornerRadius::same(8), Color32::from_white_alpha((12.0 * hover) as u8));
+                painter.rect_filled(row, CornerRadius::same(8), Color32::from_white_alpha((12.0 * hover * appear) as u8));
             }
             if chosen > 0.01 {
-                painter.rect_filled(row, CornerRadius::same(8), Color32::from_rgba_unmultiplied(143, 225, 255, (26.0 * chosen) as u8));
+                painter.rect_filled(row, CornerRadius::same(8), Color32::from_rgba_unmultiplied(143, 225, 255, (26.0 * chosen * appear) as u8));
             }
 
             let box_rect = Rect::from_center_size(pos2(row.left() + columns.x[0] + columns.w[0] / 2.0, row.center().y), vec2(15.0, 15.0));
-            theme::paint_checkbox(painter, box_rect, is_selected, false, chosen);
+            theme::paint_checkbox(painter, box_rect, is_selected, false, chosen * appear);
 
-            row_cells(painter, &columns, row, recording, plan.get(recording.path.as_str()).copied(), folder);
+            row_cells(painter, &columns, row, recording, plan.get(recording.path.as_str()).copied(), folder, appear);
         }
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);
 }
 
-fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &Recording, entry: Option<&PlanEntry>, folder: Option<&str>) {
+fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &Recording, entry: Option<&PlanEntry>, folder: Option<&str>, appear: f32) {
     let stack_top = row.center().y - 11.0;
     // `columns.x` is relative to the card; the card starts where the row starts.
     let left = row.left();
 
-    let name = theme::middle_line(painter, &recording.file_name, FontId::proportional(12.5), theme::INK, columns.w[1]);
-    painter.galley(pos2(left + columns.x[1], stack_top - 2.0), name.clone(), theme::INK);
+    // A row fading in has to be laid out in the faded colour: a galley carries
+    // its own colour, so passing one to `painter.galley` would be ignored.
+    let ink = theme::INK.gamma_multiply(appear);
+    let muted = theme::MUTED.gamma_multiply(appear);
+    let faint = theme::FAINT.gamma_multiply(appear);
+    let warn = theme::WARN.gamma_multiply(appear);
 
-    let sub = theme::single_line(painter, &format::row_note(recording, folder), FontId::proportional(10.0), theme::FAINT, columns.w[1]);
-    painter.galley(pos2(left + columns.x[1], stack_top + name.size().y + 1.0), sub, theme::FAINT);
+    let name = theme::middle_line(painter, &recording.file_name, FontId::proportional(12.5), ink, columns.w[1]);
+    painter.galley(pos2(left + columns.x[1], stack_top - 2.0), name.clone(), ink);
 
-    let captured = theme::single_line(painter, &format::format_captured(recording.created_at_ms), FontId::proportional(11.0), theme::MUTED, columns.w[2]);
-    painter.galley(pos2(left + columns.x[2], row.center().y - captured.size().y / 2.0), captured, theme::MUTED);
+    let sub = theme::single_line(painter, &format::row_note(recording, folder), FontId::proportional(10.0), faint, columns.w[1]);
+    painter.galley(pos2(left + columns.x[1], stack_top + name.size().y + 1.0), sub, faint);
 
-    let video = theme::single_line(painter, &format::media_summary(recording), FontId::proportional(11.0), theme::MUTED, columns.w[3]);
-    painter.galley(pos2(left + columns.x[3], stack_top - 2.0), video.clone(), theme::MUTED);
-    let fps = theme::single_line(painter, &format::fps_label(recording), FontId::proportional(10.0), theme::FAINT, columns.w[3]);
-    painter.galley(pos2(left + columns.x[3], stack_top + video.size().y + 1.0), fps, theme::FAINT);
+    let captured = theme::single_line(painter, &format::format_captured(recording.created_at_ms), FontId::proportional(11.0), muted, columns.w[2]);
+    painter.galley(pos2(left + columns.x[2], row.center().y - captured.size().y / 2.0), captured, muted);
+
+    let video = theme::single_line(painter, &format::media_summary(recording), FontId::proportional(11.0), muted, columns.w[3]);
+    painter.galley(pos2(left + columns.x[3], stack_top - 2.0), video.clone(), muted);
+    let fps = theme::single_line(painter, &format::fps_label(recording), FontId::proportional(10.0), faint, columns.w[3]);
+    painter.galley(pos2(left + columns.x[3], stack_top + video.size().y + 1.0), fps, faint);
 
     let length = theme::single_line(
         painter,
         &format::format_clock(recording.media.as_ref().and_then(|media| media.duration_sec)),
         FontId::proportional(11.0),
-        theme::MUTED,
+        muted,
         columns.w[4],
     );
-    painter.galley(pos2(left + columns.x[4], row.center().y - length.size().y / 2.0), length, theme::MUTED);
+    painter.galley(pos2(left + columns.x[4], row.center().y - length.size().y / 2.0), length, muted);
 
     let (new_name, color, detail) = match entry {
         Some(entry) => {
             let conflict = matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid);
-            (entry.to.clone(), if conflict { theme::WARN } else { theme::INK }, if conflict { entry.detail.clone() } else { None })
+            (entry.to.clone(), if conflict { warn } else { ink }, if conflict { entry.detail.clone() } else { None })
         }
-        None => ("—".to_string(), theme::MUTED, None),
+        None => ("—".to_string(), muted, None),
     };
 
     let target = theme::single_line(painter, &new_name, FontId::proportional(11.5), color, columns.w[5]);
     painter.galley(pos2(left + columns.x[5], stack_top - 2.0), target.clone(), color);
 
     if let Some(detail) = detail {
-        let note = theme::single_line(painter, &detail, FontId::proportional(9.5), theme::WARN, columns.w[5]);
-        painter.galley(pos2(left + columns.x[5], stack_top + target.size().y + 1.0), note, theme::WARN);
+        let note = theme::single_line(painter, &detail, FontId::proportional(9.5), warn, columns.w[5]);
+        painter.galley(pos2(left + columns.x[5], stack_top + target.size().y + 1.0), note, warn);
     }
 }
 
@@ -491,16 +524,21 @@ fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &m
             egui::Stroke::NONE,
         ));
 
-        let title_galley = painter.layout_no_wrap(title.to_owned(), FontId::proportional(19.0), theme::INK);
-        painter.galley(pos2(center_x - title_galley.size().x / 2.0, rect.top() + 118.0 + rise), title_galley.clone(), theme::INK.gamma_multiply(enter));
+        // The fade goes into the layout, not into the paint call: a galley keeps
+        // the colour it was laid out with.
+        let ink = theme::INK.gamma_multiply(enter);
+        let muted = theme::MUTED.gamma_multiply(enter);
+
+        let title_galley = painter.layout_no_wrap(title.to_owned(), FontId::proportional(19.0), ink);
+        painter.galley(pos2(center_x - title_galley.size().x / 2.0, rect.top() + 118.0 + rise), title_galley.clone(), ink);
 
         let body_width = width.min(520.0);
         let mut job = egui::text::LayoutJob::default();
-        job.append(body, 0.0, egui::TextFormat { font_id: FontId::proportional(12.0), color: theme::MUTED, line_height: Some(19.0), ..Default::default() });
+        job.append(body, 0.0, egui::TextFormat { font_id: FontId::proportional(12.0), color: muted, line_height: Some(19.0), ..Default::default() });
         job.wrap = egui::text::TextWrapping { max_width: body_width, max_rows: usize::MAX, break_anywhere: false, overflow_character: None };
         let body_galley = painter.layout_job(job);
         let body_top = rect.top() + 118.0 + rise + title_galley.size().y + 12.0;
-        painter.galley(pos2(center_x - body_galley.size().x / 2.0, body_top), body_galley.clone(), theme::MUTED.gamma_multiply(enter));
+        painter.galley(pos2(center_x - body_galley.size().x / 2.0, body_top), body_galley.clone(), muted);
 
         (body_galley.size().y, title_galley.size().y)
     };
@@ -516,6 +554,7 @@ fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &m
 
     let foot = "Read-only scan · Session grouping · Safe two-step rename · MCP automation";
     let painter = ui.painter();
-    let foot_galley = painter.layout_no_wrap(foot.to_owned(), FontId::proportional(10.5), theme::FAINT);
-    painter.galley(pos2(center_x - foot_galley.size().x / 2.0, action_top + 52.0), foot_galley, theme::FAINT.gamma_multiply(enter));
+    let foot_color = theme::FAINT.gamma_multiply(enter);
+    let foot_galley = painter.layout_no_wrap(foot.to_owned(), FontId::proportional(10.5), foot_color);
+    painter.galley(pos2(center_x - foot_galley.size().x / 2.0, action_top + 52.0), foot_galley, foot_color);
 }
