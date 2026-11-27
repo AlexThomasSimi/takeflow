@@ -169,3 +169,49 @@ fn a_query_matching_neither_card_nor_take_shows_nothing() {
     assert!(!query.matches_group(&card));
     assert_eq!(query.shown_in_groups(&[card]), 0);
 }
+
+#[test]
+fn a_titled_session_draws_every_take_it_holds() {
+    let recordings = vec![at(take("Hades II 2026-11-22 12-19-34.mp4"), 0), sidecar(at(take("2026-11-22 12-20-04.mp4"), 30_000), "Boss fight")];
+    let sessions = group_into_sessions(&recordings, 15);
+    let query = Query::new("boss fight");
+
+    let shown = query.shown_in_session(&sessions[0]);
+    assert_eq!(shown.len(), 2);
+    // Capture order is the card's order, filtered or not.
+    assert_eq!(shown[0].created_at_ms, BASE);
+    assert_eq!(shown[1].created_at_ms, BASE + 30_000);
+}
+
+#[test]
+fn a_card_matching_on_one_take_draws_only_the_takes_that_matched() {
+    let recordings = vec![at(take("Hades II 2026-11-22 12-19-34.mp4"), 0), at(take("Hades II 2026-11-22 12-20-04.mp4"), 30_000)];
+    let sessions = group_into_sessions(&recordings, 15);
+
+    let one = Query::new("12-20-04");
+    let shown = one.shown_in_session(&sessions[0]);
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].created_at_ms, BASE + 30_000);
+    assert!(Query::new("celeste").shown_in_session(&sessions[0]).is_empty());
+}
+
+#[test]
+fn an_app_card_named_by_the_query_draws_every_take() {
+    let card = group("Hades II", vec![take("2026-11-22 12-19-34.mp4"), take("2026-11-22 12-20-04.mp4")]);
+    assert_eq!(Query::new("hades").shown_in_group(&card).len(), 2);
+}
+
+#[test]
+fn the_counts_are_the_sum_of_what_the_cards_draw() {
+    let recordings = vec![sidecar(at(take("Hades II 2026-11-22 12-19-34.mp4"), 0), "Boss fight"), at(take("Hades II 2026-11-22 12-20-04.mp4"), 30_000)];
+    let sessions = group_into_sessions(&recordings, 15);
+    let apps = vec![group("Hades II", recordings.clone())];
+
+    for raw in ["", "hades", "boss", "12-20-04", "celeste"] {
+        let query = Query::new(raw);
+        let from_sessions: usize = sessions.iter().map(|session| query.shown_in_session(session).len()).sum();
+        let from_groups: usize = apps.iter().map(|card| query.shown_in_group(card).len()).sum();
+        assert_eq!(query.shown_in_sessions(&sessions), from_sessions, "{raw:?}");
+        assert_eq!(query.shown_in_groups(&apps), from_groups, "{raw:?}");
+    }
+}

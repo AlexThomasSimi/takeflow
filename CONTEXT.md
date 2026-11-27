@@ -355,9 +355,20 @@ container gave it, or its detected game or app. A card answers on its own name
 too — a session title or an app group name — and when it does, every take inside
 is kept; when only some takes matched, the card shows just those, and its take
 count, its checkbox and the "N of M takes" beside the field all follow what is
-drawn. `shown_in_sessions` / `shown_in_groups` are the counts, so the window and
-the tests cannot disagree about what a query leaves. The field itself lives in
+drawn. `Query::shown_in_session` / `shown_in_group` are that rule itself — the
+list draws their result and `shown_in_sessions` / `shown_in_groups` are their
+`len` sums — so the window and the tests cannot disagree about what a query
+leaves. The field itself lives in
 `list.rs::search_row` above the toolbar: painted hint, Esc to clear, a Clear
 button and the count. The bytes are only matched, never lowercased per frame
 (`contains_ignore_case`). Empty results get their own empty state, whose button
 clears the search instead of opening the folder picker.
+
+Selection under a filter, added 2026-11-27. A search narrows what an action
+covers, never what is remembered: takes selected before the query stay selected,
+and clearing the field brings them back. While a filter is on, the select-all
+checkbox and its undo work on the shown takes only (`Library::select_all_shown`),
+`Rename selected` builds its plan from the selected takes the list is drawing
+(`Library::visible_paths`, the same core rule the rows use), and the toolbar says
+how many it is hiding — "3 selected · 12 hidden by search" — instead of dropping
+them silently. Clear drops all of them; "Rename all" still means the folder.

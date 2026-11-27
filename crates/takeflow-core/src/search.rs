@@ -33,17 +33,13 @@ impl Query {
         if self.is_empty() {
             return true;
         }
-        let mut fields: Vec<&str> = vec![recording.file_name.as_str()];
-        if let Some(title) = recording.title.as_deref() {
-            fields.push(title);
-        }
-        if let Some(app) = recording.app.as_deref() {
-            fields.push(app);
-        }
-        if let Some(title) = recording.media.as_ref().and_then(|media| media.title.as_deref()) {
-            fields.push(title);
-        }
-        self.terms.iter().all(|term| fields.iter().any(|field| contains_ignore_case(field, term)))
+        let container_title = recording.media.as_ref().and_then(|media| media.title.as_deref());
+        self.terms.iter().all(|term| {
+            contains_ignore_case(&recording.file_name, term)
+                || recording.title.as_deref().is_some_and(|title| contains_ignore_case(title, term))
+                || recording.app.as_deref().is_some_and(|app| contains_ignore_case(app, term))
+                || container_title.is_some_and(|title| contains_ignore_case(title, term))
+        })
     }
 
     /// Whether a session's own title answers the query. Such a session keeps all
@@ -74,34 +70,29 @@ impl Query {
         self.group_matches_name(group) || group.recordings.iter().any(|recording| self.matches_recording(recording))
     }
 
-    /// How many takes a session view built from `sessions` would show: every take
-    /// of a card that matches by name, and otherwise only the takes that match.
+    /// The takes one session card draws, in capture order: all of them when the
+    /// session's own title answered the query, and otherwise the takes that did.
+    /// The list draws exactly this, and the counts below count exactly this, so a
+    /// card can never show one thing and count another.
+    pub fn shown_in_session<'a>(&self, session: &'a Session) -> Vec<&'a Recording> {
+        let whole = self.session_matches_name(session);
+        session.recordings.iter().filter(|recording| whole || self.matches_recording(recording)).collect()
+    }
+
+    /// The same rule for a game or app card.
+    pub fn shown_in_group<'a>(&self, group: &'a AppGroup) -> Vec<&'a Recording> {
+        let whole = self.group_matches_name(group);
+        group.recordings.iter().filter(|recording| whole || self.matches_recording(recording)).collect()
+    }
+
+    /// How many takes a session view built from `sessions` would show.
     pub fn shown_in_sessions(&self, sessions: &[Session]) -> usize {
-        sessions.iter().filter(|session| self.matches_session(session)).map(|session| self.takes_shown(session)).sum()
+        sessions.iter().map(|session| self.shown_in_session(session).len()).sum()
     }
 
     /// The same count for the game or app view.
     pub fn shown_in_groups(&self, groups: &[AppGroup]) -> usize {
-        groups
-            .iter()
-            .filter(|group| self.matches_group(group))
-            .map(|group| {
-                if self.group_matches_name(group) {
-                    group.recordings.len()
-                } else {
-                    group.recordings.iter().filter(|recording| self.matches_recording(recording)).count()
-                }
-            })
-            .sum()
-    }
-
-    /// The takes one session card shows.
-    fn takes_shown(&self, session: &Session) -> usize {
-        if self.session_matches_name(session) {
-            session.recordings.len()
-        } else {
-            session.recordings.iter().filter(|recording| self.matches_recording(recording)).count()
-        }
+        groups.iter().map(|group| self.shown_in_group(group).len()).sum()
     }
 }
 

@@ -17,8 +17,8 @@ use takeflow_core::{
     diagnostics_text, effective_template, free_variant, group_by_app, group_into_sessions, history_path, journal_path, list_takes, load_history_from,
     load_journal_from, load_settings_checked, now_ms, preset_for, preview_plan, probe_status, read_library_streamed, recover_from, rename_ready_entries,
     retarget_entry, save_history_to, save_preset, save_settings, settled_missing, settled_new_takes, stamps_of, undo_last_rename, AppGroup, Diagnostics,
-    NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings,
-    SettingsPatch, UndoRecord, WatchReport,
+    NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Query, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session,
+    Settings, SettingsPatch, UndoRecord, WatchReport,
 };
 
 enum ScanMessage {
@@ -781,7 +781,18 @@ impl Library {
                 if self.selected.is_empty() {
                     return;
                 }
-                Some(self.selected.iter().cloned().collect::<Vec<_>>())
+                // A search narrows what a rename covers, not what is remembered:
+                // the dialog never moves a take the list is not showing.
+                let paths: Vec<String> = if self.search.trim().is_empty() {
+                    self.selected.iter().cloned().collect()
+                } else {
+                    let visible = self.visible_paths();
+                    self.selected.iter().filter(|path| visible.contains(*path)).cloned().collect()
+                };
+                if paths.is_empty() {
+                    return;
+                }
+                Some(paths)
             }
             RenameScope::All => None,
         };
@@ -994,11 +1005,42 @@ impl Library {
         }
     }
 
-    pub fn select_all(&mut self) {
-        if self.selected.len() == self.recordings.len() {
-            self.selected.clear();
+    /// The takes the list is drawing: everything when the field is empty, and
+    /// otherwise what the search kept, card by card. One rule from core, so the
+    /// rows, the counts and the selection all agree about what "shown" means.
+    pub fn visible_paths(&self) -> HashSet<String> {
+        let query = Query::new(&self.search);
+        let mut paths = HashSet::new();
+        if query.is_empty() {
+            paths.extend(self.recordings.iter().map(|recording| recording.path.clone()));
+            return paths;
+        }
+        match self.view {
+            LibraryView::Sessions => {
+                for session in &self.sessions {
+                    paths.extend(query.shown_in_session(session).into_iter().map(|recording| recording.path.clone()));
+                }
+            }
+            LibraryView::Apps => {
+                for group in &self.apps {
+                    paths.extend(query.shown_in_group(group).into_iter().map(|recording| recording.path.clone()));
+                }
+            }
+        }
+        paths
+    }
+
+    /// Select-all, and its undo, cover what the list shows. A filter must not
+    /// reach for takes it is not drawing, and a second click must not silently
+    /// leave the selection it cannot see.
+    pub fn select_all_shown(&mut self) {
+        let visible = self.visible_paths();
+        if !visible.is_empty() && visible.iter().all(|path| self.selected.contains(path)) {
+            for path in &visible {
+                self.selected.remove(path);
+            }
         } else {
-            self.selected = self.recordings.iter().map(|recording| recording.path.clone()).collect();
+            self.selected.extend(visible);
         }
     }
 }

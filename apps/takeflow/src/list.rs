@@ -204,10 +204,7 @@ fn search_row(ui: &mut Ui, library: &mut Library) {
     }
 
     let clear = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(48.0, 24.0));
-    let shown = match library.view {
-        LibraryView::Sessions => query.shown_in_sessions(&library.sessions),
-        LibraryView::Apps => query.shown_in_groups(&library.apps),
-    };
+    let shown = kept_takes(library, &query);
     let total = library.recordings.len();
     let text = format!("{shown} of {total} take{}", if total == 1 { "" } else { "s" });
     let galley = ui.painter().layout_no_wrap(text, FontId::proportional(10.5), theme::MUTED);
@@ -218,26 +215,49 @@ fn search_row(ui: &mut Ui, library: &mut Library) {
     }
 }
 
+/// How many takes the search leaves in the view on screen. The field's count and
+/// the empty state read the same number, from the same core rule.
+fn kept_takes(library: &Library, query: &Query) -> usize {
+    match library.view {
+        LibraryView::Sessions => query.shown_in_sessions(&library.sessions),
+        LibraryView::Apps => query.shown_in_groups(&library.apps),
+    }
+}
+
 fn toolbar(ui: &mut Ui, library: &mut Library) {
+    // The checkbox and the count follow the list, not the folder: a search can
+    // hide takes that are still selected, and that is said out loud rather than
+    // quietly dropped or quietly renamed.
     let total = library.recordings.len();
-    let chosen = library.selected.len();
-    let all = total > 0 && chosen == total;
+    let visible = library.visible_paths();
+    let chosen = visible.iter().filter(|path| library.selected.contains(*path)).count();
+    let hidden = library.selected.len() - chosen;
+    let shown = visible.len();
+    let all = shown > 0 && chosen == shown;
 
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     let box_rect = Rect::from_min_size(pos2(rect.left() + 2.0, rect.center().y - 7.5), vec2(15.0, 15.0));
 
-    if total > 0 && theme::checkbox_at(ui, box_rect, all, chosen > 0 && !all, "select-all") {
-        library.select_all();
+    if shown > 0 && theme::checkbox_at(ui, box_rect, all, chosen > 0 && !all, "select-all") {
+        library.select_all_shown();
     }
 
     let painter = ui.painter().clone();
-    let label = if chosen > 0 { format!("{chosen} selected") } else { "Select all".to_string() };
-    let galley = painter.layout_no_wrap(label, FontId::proportional(11.5), theme::MUTED);
-    painter.galley(pos2(box_rect.right() + 8.0, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::MUTED);
+    let label = match (chosen, hidden) {
+        (0, 0) => "Select all".to_string(),
+        (0, hidden) => format!("{hidden} selected · hidden by search"),
+        (chosen, 0) => format!("{chosen} selected"),
+        (chosen, hidden) => format!("{chosen} selected · {hidden} hidden by search"),
+    };
+    // "3 selected · 120 hidden by search" must not run under the buttons.
+    let label_x = box_rect.right() + 8.0;
+    let galley = theme::single_line(&painter, &label, FontId::proportional(11.5), theme::MUTED, (rect.right() - 372.0 - label_x).max(40.0));
+    painter.galley(pos2(label_x, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::MUTED);
 
-    // `#clear-selection`: only there while something is selected.
-    let mut cursor = box_rect.right() + 8.0 + galley.size().x + 8.0;
-    if chosen > 0 {
+    // `#clear-selection`: only there while something is selected, and it drops the
+    // hidden part too, because `Clear` is the way out of every selected take.
+    let mut cursor = label_x + galley.size().x + 8.0;
+    if chosen > 0 || hidden > 0 {
         let clear = Rect::from_center_size(pos2(cursor + 21.0, rect.center().y), vec2(42.0, 24.0));
         if theme::button_at(ui, clear.center(), "Clear", theme::Kind::Ghost, true) {
             library.selected.clear();
@@ -309,11 +329,8 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
 
     // A query that leaves nothing says so, and offers the way back, rather than
     // showing an empty column under a field the user may have forgotten.
-    let shown = match library.view {
-        LibraryView::Sessions => query.shown_in_sessions(&library.sessions),
-        LibraryView::Apps => query.shown_in_groups(&library.apps),
-    };
-    if !query.is_empty() && shown == 0 {
+    let kept = kept_takes(library, &query);
+    if !query.is_empty() && kept == 0 {
         let title = format!("No takes match “{}”", library.search.trim());
         let body = "Search looks at file names, the titles takes were given, the game or app a take came from, and session names.";
         empty(ui, &title, body, Some(("Clear search", EmptyAction::ClearSearch)), library, motion);
@@ -325,11 +342,10 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
     match library.view {
         LibraryView::Sessions => {
             for session in &library.sessions {
-                if !query.matches_session(session) {
+                let shown = query.shown_in_session(session);
+                if shown.is_empty() {
                     continue;
                 }
-                let whole = query.session_matches_name(session);
-                let shown: Vec<&Recording> = session.recordings.iter().filter(|recording| whole || query.matches_recording(recording)).collect();
                 let all_selected = !shown.is_empty() && shown.iter().all(|recording| library.selected.contains(&recording.path));
                 // A title one of the takes carried names the session; the number
                 // stays in front of it so the card still says which session it is.
@@ -350,11 +366,10 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
         }
         LibraryView::Apps => {
             for group in &library.apps {
-                if !query.matches_group(group) {
+                let shown = query.shown_in_group(group);
+                if shown.is_empty() {
                     continue;
                 }
-                let whole = query.group_matches_name(group);
-                let shown: Vec<&Recording> = group.recordings.iter().filter(|recording| whole || query.matches_recording(recording)).collect();
                 let all_selected = !shown.is_empty() && shown.iter().all(|recording| library.selected.contains(&recording.path));
                 let card = Card {
                     title: group.name.clone(),
