@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui};
-use takeflow_core::{PlanConflict, PlanEntry, Recording, RenamePlan};
+use takeflow_core::{PlanConflict, PlanEntry, Query, Recording, RenamePlan};
 
 use crate::format;
 use crate::motion::{self, Motion};
@@ -15,6 +15,7 @@ use crate::theme;
 
 pub fn show(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
     head(ui, library);
+    search_row(ui, library);
     toolbar(ui, library);
     if let Some(problem) = library.config_problem.clone() {
         // Settings that could not be read are not a blank slate: say so, and keep
@@ -169,6 +170,54 @@ fn settle(ui: &Ui, salt: &str, target: f32, time: f32) -> f32 {
     ui.ctx().animate_value_with_time(egui::Id::unique(salt), target, time)
 }
 
+/// The search field above the list. It is a filter over what the scan already
+/// found — names, the titles takes were given, games and apps, session names —
+/// and the count on the right says how much of the folder it kept.
+fn search_row(ui: &mut Ui, library: &mut Library) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    let field_width = (rect.width() * 0.36).clamp(170.0, 300.0);
+    let field = Rect::from_min_size(pos2(rect.left() + 2.0, rect.top() + 2.0), vec2(field_width, 28.0));
+
+    let response = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| theme::input(ui, &mut library.search)).inner;
+
+    // The hint is painted rather than set as the field's text: the text is the
+    // query, and a hint in it would be searched for.
+    if library.search.is_empty() {
+        ui.painter().text(
+            pos2(field.left() + 10.0, field.center().y),
+            Align2::LEFT_CENTER,
+            "Search names, apps, sessions",
+            FontId::monospace(11.0),
+            theme::FAINT,
+        );
+    }
+
+    // Escape in the field is the keyboard way out, and the Clear button is the
+    // one the pointer finds.
+    if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        library.search.clear();
+    }
+
+    let query = Query::new(&library.search);
+    if query.is_empty() {
+        return;
+    }
+
+    let clear = Rect::from_center_size(pos2(rect.right() - 24.0, rect.center().y), vec2(48.0, 24.0));
+    let shown = match library.view {
+        LibraryView::Sessions => query.shown_in_sessions(&library.sessions),
+        LibraryView::Apps => query.shown_in_groups(&library.apps),
+    };
+    let total = library.recordings.len();
+    let text = format!("{shown} of {total} take{}", if total == 1 { "" } else { "s" });
+    let galley = ui.painter().layout_no_wrap(text, FontId::proportional(10.5), theme::MUTED);
+    ui.painter().galley(pos2(clear.left() - 10.0 - galley.size().x, rect.center().y - galley.size().y / 2.0), galley, theme::MUTED);
+
+    if theme::button_at(ui, clear.center(), "Clear", theme::Kind::Ghost, true) {
+        library.search.clear();
+    }
+}
+
 fn toolbar(ui: &mut Ui, library: &mut Library) {
     let total = library.recordings.len();
     let chosen = library.selected.len();
@@ -249,18 +298,39 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                 ),
             )
         };
-        empty(ui, &title, &body, Some(if has_folder { "Choose a different folder" } else { "Choose recording folder" }), library, motion);
+        let label = if has_folder { "Choose a different folder" } else { "Choose recording folder" };
+        empty(ui, &title, &body, Some((label, EmptyAction::PickFolder)), library, motion);
         return;
     }
 
     let plan: HashMap<&str, &PlanEntry> = library.plan.as_ref().map(entries_by_path).unwrap_or_default();
     let mut actions: Vec<(String, bool)> = Vec::new();
+    let query = Query::new(&library.search);
 
+    // A query that leaves nothing says so, and offers the way back, rather than
+    // showing an empty column under a field the user may have forgotten.
+    let shown = match library.view {
+        LibraryView::Sessions => query.shown_in_sessions(&library.sessions),
+        LibraryView::Apps => query.shown_in_groups(&library.apps),
+    };
+    if !query.is_empty() && shown == 0 {
+        let title = format!("No takes match “{}”", library.search.trim());
+        let body = "Search looks at file names, the titles takes were given, the game or app a take came from, and session names.";
+        empty(ui, &title, body, Some(("Clear search", EmptyAction::ClearSearch)), library, motion);
+        return;
+    }
+
+    // A card that answered on its own name keeps every take; a card that answered
+    // on a take shows only the takes that matched.
     match library.view {
         LibraryView::Sessions => {
-            for index in 0..library.sessions.len() {
-                let session = &library.sessions[index];
-                let all_selected = !session.recordings.is_empty() && session.recordings.iter().all(|recording| library.selected.contains(&recording.path));
+            for session in &library.sessions {
+                if !query.matches_session(session) {
+                    continue;
+                }
+                let whole = query.session_matches_name(session);
+                let shown: Vec<&Recording> = session.recordings.iter().filter(|recording| whole || query.matches_recording(recording)).collect();
+                let all_selected = !shown.is_empty() && shown.iter().all(|recording| library.selected.contains(&recording.path));
                 // A title one of the takes carried names the session; the number
                 // stays in front of it so the card still says which session it is.
                 let title = match &session.title {
@@ -270,8 +340,8 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                 let card = Card {
                     title,
                     range: Some(format::format_session_range(session.start_ms, session.end_ms)),
-                    meta: take_summary(&session.recordings),
-                    recordings: &session.recordings,
+                    meta: take_summary(&shown),
+                    recordings: &shown,
                     key: format!("session-{}", session.index),
                     all_selected,
                 };
@@ -280,12 +350,17 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
         }
         LibraryView::Apps => {
             for group in &library.apps {
-                let all_selected = !group.recordings.is_empty() && group.recordings.iter().all(|recording| library.selected.contains(&recording.path));
+                if !query.matches_group(group) {
+                    continue;
+                }
+                let whole = query.group_matches_name(group);
+                let shown: Vec<&Recording> = group.recordings.iter().filter(|recording| whole || query.matches_recording(recording)).collect();
+                let all_selected = !shown.is_empty() && shown.iter().all(|recording| library.selected.contains(&recording.path));
                 let card = Card {
                     title: group.name.clone(),
                     range: None,
-                    meta: take_summary(&group.recordings),
-                    recordings: &group.recordings,
+                    meta: take_summary(&shown),
+                    recordings: &shown,
                     key: format!("app-{}", group.key),
                     all_selected,
                 };
@@ -307,7 +382,7 @@ fn entries_by_path(plan: &RenamePlan) -> HashMap<&str, &PlanEntry> {
     plan.entries.iter().map(|entry| (entry.path.as_str(), entry)).collect()
 }
 
-fn take_summary(recordings: &[Recording]) -> String {
+fn take_summary(recordings: &[&Recording]) -> String {
     let duration: f64 = recordings.iter().filter_map(|recording| recording.media.as_ref().and_then(|media| media.duration_sec)).sum();
     format!(
         "{} take{}{}",
@@ -324,7 +399,8 @@ struct Card<'a> {
     /// The session's time range; app groups have none.
     range: Option<String>,
     meta: String,
-    recordings: &'a [Recording],
+    /// The takes this card draws: all of them, or the ones the search kept.
+    recordings: &'a [&'a Recording],
     /// Makes the card's checkbox id unique without relying on list position.
     key: String,
     all_selected: bool,
@@ -499,7 +575,14 @@ impl Columns {
     }
 }
 
-fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &mut Library, motion: &mut Motion) {
+/// What the empty state's one button does. The search view is empty because of
+/// the field, not because of the folder, so its button is not the folder picker.
+enum EmptyAction {
+    PickFolder,
+    ClearSearch,
+}
+
+fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<(&str, EmptyAction)>, library: &mut Library, motion: &mut Motion) {
     let width = ui.available_width();
     let height = ui.available_height().max(360.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -546,10 +629,15 @@ fn empty(ui: &mut Ui, title: &str, body: &str, action: Option<&str>, library: &m
     };
 
     let action_top = rect.top() + 118.0 + rise + title_height + 12.0 + body_height + 22.0;
-    if let Some(label) = action {
+    if let Some((label, kind)) = action {
         if theme::button_at(ui, pos2(center_x, action_top + 15.0), label, theme::Kind::Primary, false) {
-            if let Some(picked) = rfd::FileDialog::new().set_title("Choose your recording folder").pick_folder() {
-                library.set_folder(picked.to_string_lossy().to_string());
+            match kind {
+                EmptyAction::PickFolder => {
+                    if let Some(picked) = rfd::FileDialog::new().set_title("Choose your recording folder").pick_folder() {
+                        library.set_folder(picked.to_string_lossy().to_string());
+                    }
+                }
+                EmptyAction::ClearSearch => library.search.clear(),
             }
         }
     }

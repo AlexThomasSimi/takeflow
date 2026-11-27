@@ -8,6 +8,7 @@ pub mod plan;
 pub mod probe_cache;
 pub mod rename;
 pub mod scan;
+pub mod search;
 pub mod sessions;
 pub mod settings;
 pub mod undo;
@@ -28,6 +29,7 @@ pub use scan::{
     capture_time_ms, probe_recordings, read_library, read_library_streamed, recording_start_ms, refine_capture_times, relative_folder, scan_folder,
     sidecar_title, ScanOptions,
 };
+pub use search::Query;
 pub use sessions::{group_into_sessions, sort_recordings, SESSION_GROUPING};
 pub use settings::{
     apply_patch, config_dir, config_path, effective_template, folder_key, load_checked_from, load_from, load_settings, load_settings_checked, preset_for,

@@ -347,3 +347,17 @@ untouched, so a surface that grows never steals the hover from the control
 beside it, and the labels do not move — only the surface leans towards the
 cursor. Same trick as the rest of the motion: `animate_bool_with_time`, so it
 costs nothing once the pointer has landed.
+
+Search, added 2026-11-27. `takeflow-core::search::Query` is the whole rule:
+whitespace splits the field into terms, every term must match, case is folded
+ASCII-wise, and a term may land in a take's file name, the title a sidecar or the
+container gave it, or its detected game or app. A card answers on its own name
+too — a session title or an app group name — and when it does, every take inside
+is kept; when only some takes matched, the card shows just those, and its take
+count, its checkbox and the "N of M takes" beside the field all follow what is
+drawn. `shown_in_sessions` / `shown_in_groups` are the counts, so the window and
+the tests cannot disagree about what a query leaves. The field itself lives in
+`list.rs::search_row` above the toolbar: painted hint, Esc to clear, a Clear
+button and the count. The bytes are only matched, never lowercased per frame
+(`contains_ignore_case`). Empty results get their own empty state, whose button
+clears the search instead of opening the folder picker.

@@ -124,6 +124,9 @@ pub struct Library {
     /// The same takes, grouped by detected game or app.
     pub apps: Vec<AppGroup>,
     pub view: LibraryView,
+    /// The search typed above the list. Only a filter: nothing is scanned or
+    /// renamed differently because of it.
+    pub search: String,
     pub plan: Option<RenamePlan>,
     pub plan_error: Option<String>,
     pub selected: HashSet<String>,
@@ -196,6 +199,7 @@ impl Library {
             sessions: Vec::new(),
             apps: Vec::new(),
             view: LibraryView::Sessions,
+            search: String::new(),
             plan: None,
             plan_error: None,
             selected: HashSet::new(),
