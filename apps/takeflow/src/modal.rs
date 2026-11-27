@@ -7,7 +7,7 @@
 //! and the conflict rules stay where their tests are — including whether a take
 //! the template blocked can take a name the user types for it.
 
-use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Rect, RichText, Sense, Shadow, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Rect, RichText, Sense, Shadow, Stroke, StrokeKind, Ui};
 use takeflow_core::{preview_recovery, PlanConflict, PlanEntry, RenameReport};
 
 use crate::motion::{self, Motion};
@@ -49,6 +49,9 @@ struct View {
     note: String,
     /// Result and error views only have a "Done"/"Close" button, which dismisses.
     finished: bool,
+    /// Which nameable row the keyboard is on, as an ordinal among those rows.
+    /// Filled in by `show`, because the arrow keys are read before the card draws.
+    focus: Option<usize>,
 }
 
 pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &mut Motion) {
@@ -67,22 +70,50 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &m
         ui.painter().rect_filled(Rect::from_min_size(screen.min, screen.size()), 0.0, Color32::from_black_alpha((150.0 * enter) as u8));
     });
 
+    // Built before the card so the arrow keys can move the cursor on the same
+    // frame the ring appears: the rows the keys reach are the takes that can
+    // still be given a name of their own.
+    let mut view = view(library);
+    let naming = library.rename.as_ref().is_some_and(|flow| flow.retarget.is_some());
+    let nameable: Vec<usize> = view.rows.iter().enumerate().filter(|(_, row)| row.path.is_some()).map(|(index, _)| index).collect();
+
+    let (up, down, confirm_key, escape) = ctx.input(|input| {
+        (
+            input.key_pressed(egui::Key::ArrowUp),
+            input.key_pressed(egui::Key::ArrowDown),
+            input.key_pressed(egui::Key::Enter),
+            input.key_pressed(egui::Key::Escape),
+        )
+    });
+
+    // While a name is being typed the arrow keys belong to that field's caret.
+    if !naming && !nameable.is_empty() && (up || down) {
+        library.step_rename_focus(nameable.len(), if down { 1 } else { -1 });
+    }
+    view.focus = library.rename_focus(nameable.len());
+
     let mut action = egui::Area::new(Id::unique("rename-card"))
         .order(egui::Order::Foreground)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, (1.0 - enter) * motion::LIFT))
-        .show(ctx, |ui| card(ui, library, motion))
+        .show(ctx, |ui| render(ui, &view, library.rename_draft(), motion))
         .inner;
 
     if matches!(action, Action::None) {
         // While a name is being typed, the keys belong to that field: Enter uses
         // the name and Escape stops naming, instead of renaming or closing.
-        let naming = library.rename.as_ref().is_some_and(|flow| flow.retarget.is_some());
-        let (enter, escape) = ctx.input(|input| (input.key_pressed(egui::Key::Enter), input.key_pressed(egui::Key::Escape)));
         if escape {
             action = if naming { Action::CancelRetarget } else { Action::Dismiss };
-        } else if enter && !naming {
-            let finished = library.rename.as_ref().is_some_and(|flow| flow.report.is_some() || flow.error.is_some());
-            action = if finished { Action::Dismiss } else { Action::Confirm };
+        } else if confirm_key && !naming {
+            // A focused row is what Enter acts on, so a blocked take can be named
+            // without the pointer. With nothing focused, Enter is still the
+            // dialog's own confirm, exactly as before.
+            match view.focus.and_then(|ordinal| nameable.get(ordinal)).and_then(|index| view.rows[*index].path.clone()) {
+                Some(path) => action = Action::Retarget(path),
+                None => {
+                    let finished = library.rename.as_ref().is_some_and(|flow| flow.report.is_some() || flow.error.is_some());
+                    action = if finished { Action::Dismiss } else { Action::Confirm };
+                }
+            }
         }
     }
 
@@ -94,11 +125,6 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &m
         Action::CancelRetarget => library.cancel_retarget(),
         Action::None => {}
     }
-}
-
-fn card(ui: &mut Ui, library: &mut Library, motion: &mut Motion) -> Action {
-    let view = view(library);
-    render(ui, &view, library.rename_draft(), motion)
 }
 
 /// The undo card: same frame and rows as the rename dialog, over the pairs the
@@ -217,6 +243,7 @@ fn recovery_view(library: &Library) -> View {
         cancel: Some(("Leave them".to_string(), true)),
         note,
         finished: false,
+        focus: None,
     }
 }
 
@@ -249,6 +276,7 @@ fn undo_view(library: &Library) -> View {
         note: "Only names change. If one of the original names has been taken again, or a renamed file is gone, the undo stops before the first file moves."
             .to_string(),
         finished: false,
+        focus: None,
     }
 }
 
@@ -289,10 +317,10 @@ fn render(ui: &mut Ui, view: &View, draft: Option<&mut RetargetDraft>, motion: &
                         .max_height(7.0 * 34.0)
                         .scroll_bar_visibility(egui::containers::scroll_area::ScrollBarVisibility::AlwaysVisible)
                         .auto_shrink([false, true])
-                        .show(ui, |ui| rows(ui, &view.rows))
+                        .show(ui, |ui| rows(ui, &view.rows, view.focus))
                         .inner
                 } else {
-                    rows(ui, &view.rows)
+                    rows(ui, &view.rows, view.focus)
                 };
                 if let Some(next) = picked {
                     action = next;
@@ -353,19 +381,27 @@ fn render(ui: &mut Ui, view: &View, draft: Option<&mut RetargetDraft>, motion: &
     action
 }
 
-/// Draws the review rows, returning the take the user clicked to name.
-fn rows(ui: &mut Ui, rows: &[Row]) -> Option<Action> {
+/// Draws the review rows, returning the take the user clicked to name. `focus`
+/// counts nameable rows only, so the arrow keys skip the ones that are not
+/// controls.
+fn rows(ui: &mut Ui, rows: &[Row], focus: Option<usize>) -> Option<Action> {
     let width = ui.available_width();
     let mut picked = None;
+    let mut ordinal = 0;
     for row in rows {
-        if entry_row(ui, width, row) {
+        let nameable = row.path.is_some();
+        let focused = nameable && Some(ordinal) == focus;
+        if nameable {
+            ordinal += 1;
+        }
+        if entry_row(ui, width, row, focused) {
             picked = row.path.clone().map(Action::Retarget);
         }
     }
     picked
 }
 
-fn entry_row(ui: &mut Ui, width: f32, row: &Row) -> bool {
+fn entry_row(ui: &mut Ui, width: f32, row: &Row, focused: bool) -> bool {
     // A reviewed conflict carries its reason on a second line, which is what the
     // dialog was missing when it only said "blocked".
     let (rect, response) =
@@ -373,11 +409,21 @@ fn entry_row(ui: &mut Ui, width: f32, row: &Row) -> bool {
 
     // A blocked row is a control: hovering and the one being typed say so.
     if row.path.is_some() {
-        let hover = motion::on(ui, response.id, response.hovered() || row.editing, motion::MICRO);
+        let hover = motion::on(ui, response.id, response.hovered() || row.editing || focused, motion::MICRO);
         if hover > 0.01 {
             let alpha = (12.0 + 14.0 * if row.editing { 1.0 } else { 0.0 }) * hover;
             let surface = motion::pop(rect.expand2(vec2(5.0, 2.0)), hover);
             ui.painter().rect_filled(surface, CornerRadius::same(6), Color32::from_white_alpha(alpha as u8));
+        }
+        // The keyboard's cursor is the row the pointer would light up, plus a
+        // ring that does not depend on the fill being visible.
+        if focused {
+            ui.painter().rect_stroke(rect.expand2(vec2(5.0, 2.0)), CornerRadius::same(6), Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+            // A cursor moved with the keys is scrolled to, so a long review does
+            // not walk it off the bottom of the window. A pointer does its own.
+            if ui.input(|input| input.key_pressed(egui::Key::ArrowUp) || input.key_pressed(egui::Key::ArrowDown)) {
+                response.scroll_to_me(Some(Align::Center));
+            }
         }
     }
 
@@ -428,6 +474,7 @@ fn view(library: &Library) -> View {
             cancel: None,
             note: safety.to_string(),
             finished: true,
+            focus: None,
         };
     }
 
@@ -539,7 +586,7 @@ fn view(library: &Library) -> View {
     };
 
     let note = if blocked || named {
-        format!("Click a take in the list to give it a name of its own, or change the one it will get. {safety}")
+        format!("Click a take in the list — or walk them with ↑ ↓ and press Enter — to give it a name of its own, or change the one it will get. {safety}")
     } else {
         safety.to_string()
     };
@@ -554,6 +601,7 @@ fn view(library: &Library) -> View {
         cancel: Some(("Cancel".to_string(), !flow.running)),
         note,
         finished: false,
+        focus: None,
     }
 }
 
@@ -580,5 +628,6 @@ fn result_view(report: &RenameReport) -> View {
         cancel: None,
         note: "Nothing was overwritten and no temporary files were left behind. Rescan to see the folder as it is now.".to_string(),
         finished: true,
+        focus: None,
     }
 }

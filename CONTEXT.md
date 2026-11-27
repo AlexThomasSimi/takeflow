@@ -372,3 +372,14 @@ checkbox and its undo work on the shown takes only (`Library::select_all_shown`)
 (`Library::visible_paths`, the same core rule the rows use), and the toolbar says
 how many it is hiding — "3 selected · 12 hidden by search" — instead of dropping
 them silently. Clear drops all of them; "Rename all" still means the folder.
+
+Keyboard in the review, started 2026-11-27. The rows the arrow keys reach are
+the takes that can still be given a name (blocked ones, and ones already named);
+↑ ↓ walk them, Enter opens the name field on the row under the cursor, and the
+cursor is a ring plus the hover surface rather than a colour change. With
+nothing focused Enter is still Confirm, so a keyboard user's usual Enter keeps
+working until they deliberately walk the list; applying or cancelling a name
+clears the cursor so Enter goes back to confirming. The rules about where a step
+lands — enter at the top going down, at the bottom going up, stop at the ends,
+clamp when the list shrinks — are `takeflow_core::Focus` with tests, and the
+dialog only reports how many nameable rows it drew.

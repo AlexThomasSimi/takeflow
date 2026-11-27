@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use takeflow_core::{
     diagnostics_text, effective_template, free_variant, group_by_app, group_into_sessions, history_path, journal_path, list_takes, load_history_from,
     load_journal_from, load_settings_checked, now_ms, preset_for, preview_plan, probe_status, read_library_streamed, recover_from, rename_ready_entries,
-    retarget_entry, save_history_to, save_preset, save_settings, settled_missing, settled_new_takes, stamps_of, undo_last_rename, AppGroup, Diagnostics,
+    retarget_entry, save_history_to, save_preset, save_settings, settled_missing, settled_new_takes, stamps_of, undo_last_rename, AppGroup, Diagnostics, Focus,
     NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Query, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session,
     Settings, SettingsPatch, UndoRecord, WatchReport,
 };
@@ -88,6 +88,9 @@ pub struct RenameFlow {
     pub running: bool,
     pub report: Option<RenameReport>,
     pub retarget: Option<RetargetDraft>,
+    /// Where the arrow keys left the cursor in the review's nameable rows. It
+    /// lives with the flow, so opening the dialog starts with nothing focused.
+    pub focus: Focus,
     /// Takes given a name of their own, in the order they were named. They are no
     /// longer conflicts, but the review keeps listing them so the name can be
     /// changed again without closing the dialog and losing it.
@@ -807,7 +810,7 @@ impl Library {
             Err(error) => (None, Some(error)),
         };
 
-        self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None, retarget: None, named: Vec::new() });
+        self.rename = Some(RenameFlow { scope, plan, error, running: false, report: None, retarget: None, focus: Focus::default(), named: Vec::new() });
     }
 
     /// Opens the name field on a blocked take. It starts on the first free name
@@ -853,6 +856,9 @@ impl Library {
         match outcome {
             Ok(()) => {
                 flow.retarget = None;
+                // The keyboard journey through this row is over; the next Enter
+                // should confirm the rename, not reopen the field.
+                flow.focus.clear();
                 if !flow.named.contains(&path) {
                     flow.named.push(path);
                 }
@@ -869,7 +875,22 @@ impl Library {
         if let Some(flow) = self.rename.as_mut() {
             if !flow.running {
                 flow.retarget = None;
+                // Naming is over, so Enter goes back to meaning the dialog's own
+                // button rather than reopening the field it just closed.
+                flow.focus.clear();
             }
+        }
+    }
+
+    /// Where the arrow keys have left the cursor among the review's nameable
+    /// rows, clamped to the rows the dialog is drawing now.
+    pub fn rename_focus(&self, len: usize) -> Option<usize> {
+        self.rename.as_ref().and_then(|flow| flow.focus.resolve(len))
+    }
+
+    pub fn step_rename_focus(&mut self, len: usize, delta: isize) {
+        if let Some(flow) = self.rename.as_mut() {
+            flow.focus.step(len, delta);
         }
     }
 
