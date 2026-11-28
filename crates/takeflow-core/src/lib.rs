@@ -17,7 +17,7 @@ pub mod watch;
 
 pub use apps::{app_key, assign_apps, detect_app, group_by_app, AppGroup, UNKNOWN_APP};
 pub use diagnostics::{diagnostics_text, Diagnostics};
-pub use ffprobe::{find_ffprobe, probe_media, probe_status, resolve_ffprobe};
+pub use ffprobe::{find_ffprobe, is_ffprobe_executable, probe_media, probe_status, resolve_ffprobe};
 pub use focus::Focus;
 pub use journal::{
     clear_journal_at, journal_path, load_journal_from, preview_recovery, recover_from, recover_interrupted_rename, save_journal_to, JournalEntry,

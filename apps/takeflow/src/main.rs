@@ -150,6 +150,9 @@ mod tests {
 struct Takeflow {
     glass: glass::Glass,
     backdrop: Option<backdrop::Backdrop>,
+    /// The window's frame state, remembered between frames so the platform work
+    /// happens when the window changes rather than every frame.
+    frame_fit: backdrop::FrameFit,
     library: Library,
     /// The window's own motion state: which fades are in flight. Cheap, and
     /// dropped with the window.
@@ -159,7 +162,14 @@ struct Takeflow {
 
 impl Takeflow {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        Self { glass: glass::Glass::new(cc), backdrop: None, library: Library::new(), motion: motion::Motion::new(), booted: false }
+        Self {
+            glass: glass::Glass::new(cc),
+            backdrop: None,
+            frame_fit: backdrop::FrameFit::new(),
+            library: Library::new(),
+            motion: motion::Motion::new(),
+            booted: false,
+        }
     }
 
     fn titlebar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, bar: Rect) {
@@ -257,6 +267,11 @@ impl eframe::App for Takeflow {
         if self.backdrop.is_none() {
             self.backdrop = Some(backdrop::apply(frame));
         }
+        // A window state change can hand the caption bar back: take it away again
+        // before this frame's titlebar is drawn over it. The refit for a maximized
+        // window only runs when that state flips.
+        let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+        self.frame_fit.keep(frame, maximized);
         if !self.booted {
             self.booted = true;
             self.library.boot();

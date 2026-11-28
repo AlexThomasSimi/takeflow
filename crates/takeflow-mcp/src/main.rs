@@ -5,9 +5,9 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use takeflow_core::naming::{format_duration, format_fps};
 use takeflow_core::{
-    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, is_gap_minutes, load_settings, preset_for,
-    preview_plan, probe_status, read_library, rename_with_plan, save_settings_in_scope, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus,
-    Recording, SettingsPatch, SESSION_GROUPING,
+    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, is_ffprobe_executable, is_gap_minutes,
+    load_settings, preset_for, preview_plan, probe_status, read_library, rename_with_plan, save_settings_in_scope, video_extensions_phrase, NumberingScope,
+    PlanOptions, ProbeStatus, Recording, SettingsPatch, SESSION_GROUPING,
 };
 
 // The version an agent sees in the handshake has to be the build it is actually
@@ -167,6 +167,16 @@ fn tool_get_settings() -> Value {
 }
 
 fn tool_set_settings(args: &Value) -> Value {
+    // The ffprobe path decides which program a scan runs, so it is both checked and
+    // confirmed, unlike a template or a gap.
+    if let Some(path) = args.get("ffprobePath").and_then(Value::as_str) {
+        if !is_ffprobe_executable(Path::new(path)) {
+            return tool_error("ffprobePath must point at an ffprobe executable (ffprobe or ffprobe.exe).");
+        }
+        if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+            return tool_error("Changing ffprobePath makes every scan run that program. Ask the user first, then pass confirm: true.");
+        }
+    }
     if let Some(template) = args.get("nameTemplate").and_then(Value::as_str) {
         if !template.contains("{n}") {
             return tool_error("nameTemplate must contain {n} so every take stays unique.");
@@ -400,6 +410,14 @@ fn tool_definitions() -> Vec<Value> {
                         "type": "string",
                         "enum": ["global", "session"],
                         "description": "Where the counter runs: across the folder, or restarting per session. Saved like gapMinutes."
+                    },
+                    "ffprobePath": {
+                        "type": "string",
+                        "description": "Absolute path to an ffprobe executable. It must be named ffprobe or ffprobe.exe, and changing it needs confirm: true because every scan runs it."
+                    },
+                    "confirm": {
+                        "type": "boolean",
+                        "description": "Must be true to change ffprobePath: the user agreed that program will be run."
                     }
                 },
                 "additionalProperties": false

@@ -32,13 +32,24 @@ pub fn find_ffprobe(custom: Option<&str>) -> Option<PathBuf> {
     resolve_ffprobe(custom, app_dir.as_deref(), path_var.as_deref()).or_else(platform_fallbacks)
 }
 
+/// Whether a path names an ffprobe executable.
+///
+/// Takeflow runs whatever program it is pointed at, so a settings file — or an
+/// agent driving the MCP server — could otherwise turn the next scan into a run
+/// of any binary on the machine. The name is the one thing that can be checked
+/// without executing the file; a copy of ffprobe renamed to something else has to
+/// keep its name to be used.
+pub fn is_ffprobe_executable(path: &Path) -> bool {
+    path.file_name().map(|name| name.to_string_lossy().to_ascii_lowercase()).is_some_and(|name| name == "ffprobe" || name == "ffprobe.exe")
+}
+
 /// The part of the lookup that depends only on its arguments, so the order can be
 /// tested without mutating the process environment.
 pub fn resolve_ffprobe(custom: Option<&str>, app_dir: Option<&Path>, path_var: Option<&OsStr>) -> Option<PathBuf> {
     let name = ffprobe_file_name();
     if let Some(custom) = custom {
         let candidate = PathBuf::from(custom);
-        if candidate.is_file() {
+        if is_ffprobe_executable(&candidate) && candidate.is_file() {
             return Some(candidate);
         }
     }

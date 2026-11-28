@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::ffprobe::is_ffprobe_executable;
 use crate::model::{is_gap_minutes, NamePreset, NumberingScope, Settings, DEFAULT_TEMPLATE};
 
 pub fn config_dir() -> PathBuf {
@@ -69,7 +70,9 @@ pub fn normalize(mut settings: Settings) -> Settings {
     if !settings.name_template.contains("{n}") {
         settings.name_template = DEFAULT_TEMPLATE.to_string();
     }
-    if settings.ffprobe_path.as_ref().map(|path| path.trim().is_empty()).unwrap_or(false) {
+    // A path that is not ffprobe would be run as a program on every scan, so a
+    // hand-edited config cannot hand the app a different executable.
+    if settings.ffprobe_path.as_deref().is_some_and(|path| path.trim().is_empty() || !is_ffprobe_executable(Path::new(path))) {
         settings.ffprobe_path = None;
     }
     // A field a preset cannot use is dropped rather than the whole preset: a
@@ -232,7 +235,7 @@ pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {
         settings.numbering = numbering;
     }
     if let Some(ffprobe) = patch.ffprobe_path {
-        settings.ffprobe_path = if ffprobe.trim().is_empty() { None } else { Some(ffprobe) };
+        settings.ffprobe_path = if ffprobe.trim().is_empty() || !is_ffprobe_executable(Path::new(ffprobe.trim())) { None } else { Some(ffprobe) };
     }
     if let Some(reduce) = patch.reduce_motion {
         settings.reduce_motion = reduce;

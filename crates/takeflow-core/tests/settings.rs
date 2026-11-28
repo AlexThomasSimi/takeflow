@@ -36,6 +36,15 @@ fn missing_fields_fall_back_to_defaults() {
 }
 
 #[test]
+fn a_program_that_is_not_ffprobe_is_never_stored_or_run() {
+    let patched = apply_patch(custom(), SettingsPatch { ffprobe_path: Some(r"C:\Windows\System32\cmd.exe".to_string()), ..Default::default() });
+    assert_eq!(patched.ffprobe_path, None, "only ffprobe itself may be run");
+
+    let loaded = normalize(Settings { ffprobe_path: Some(r"C:\Windows\System32\cmd.exe".to_string()), ..custom() });
+    assert_eq!(loaded.ffprobe_path, None, "a hand-edited config is cleared too");
+}
+
+#[test]
 fn a_partial_patch_keeps_the_other_settings() {
     let patched = apply_patch(custom(), SettingsPatch { name_template: Some("{n} - {resolution}".to_string()), ..Default::default() });
     assert_eq!(patched.folder.as_deref(), Some("C:\\recordings"));

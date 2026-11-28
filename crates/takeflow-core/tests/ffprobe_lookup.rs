@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use takeflow_core::resolve_ffprobe;
+use takeflow_core::{is_ffprobe_executable, resolve_ffprobe};
 
 fn ffprobe_name() -> &'static str {
     if cfg!(windows) {
@@ -70,6 +70,20 @@ fn an_explicit_setting_beats_the_copy_beside_the_app() {
     let found = resolve_ffprobe(Some(chosen.to_str().expect("utf-8")), Some(&app), None);
 
     assert_eq!(found, Some(chosen));
+}
+
+#[test]
+fn an_explicit_setting_that_is_not_ffprobe_is_never_run() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let chosen = make_dir(temp.path(), "chosen");
+    let other = chosen.join("cmd.exe");
+    fs::write(&other, b"not ffprobe").expect("write");
+
+    let found = resolve_ffprobe(Some(other.to_str().expect("utf-8")), None, None);
+
+    assert_eq!(found, None, "a program that is not ffprobe must not be used");
+    assert!(!is_ffprobe_executable(&other));
+    assert!(is_ffprobe_executable(Path::new("C:\\ffmpeg\\bin").join(ffprobe_name()).as_path()));
 }
 
 #[test]
