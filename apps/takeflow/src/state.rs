@@ -54,12 +54,14 @@ impl Toast {
 }
 
 /// Which takes a rename covers: the checkbox selection, or everything in the folder.
-/// How the library list is grouped: by recording session, or by the game or app
-/// each take came from.
+/// How the library list is grouped: by recording session, by the game or app
+/// each take came from, or not at all.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LibraryView {
     Sessions,
     Apps,
+    /// One flat list in capture order, so nothing splits the folder up.
+    None,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1088,6 +1090,10 @@ impl Library {
                 for group in &self.apps {
                     paths.extend(query.shown_in_group(group).into_iter().map(|recording| recording.path.clone()));
                 }
+            }
+            // Nothing is grouped, so the search matches each take on its own.
+            LibraryView::None => {
+                paths.extend(self.recordings.iter().filter(|recording| query.matches_recording(recording)).map(|recording| recording.path.clone()));
             }
         }
         paths

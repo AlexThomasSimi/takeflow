@@ -127,6 +127,7 @@ fn head(ui: &mut Ui, library: &Library) {
     let subtitle = match (library.folder.as_deref(), library.view) {
         (Some(folder), LibraryView::Apps) => format!("{} · grouped by game or app", format::folder_label(folder)),
         (Some(folder), LibraryView::Sessions) => format!("{} · sorted by capture time", format::folder_label(folder)),
+        (Some(folder), LibraryView::None) => format!("{} · one list, nothing grouped", format::folder_label(folder)),
         (None, _) => "Choose a folder to see your takes grouped into sessions".to_string(),
     };
     let subtitle = theme::single_line(painter, &subtitle, FontId::proportional(11.5), theme::MUTED, width * 0.6);
@@ -221,6 +222,7 @@ fn kept_takes(library: &Library, query: &Query) -> usize {
     match library.view {
         LibraryView::Sessions => query.shown_in_sessions(&library.sessions),
         LibraryView::Apps => query.shown_in_groups(&library.apps),
+        LibraryView::None => library.recordings.iter().filter(|recording| query.matches_recording(recording)).count(),
     }
 }
 
@@ -377,6 +379,24 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                     meta: take_summary(&shown),
                     recordings: &shown,
                     key: format!("app-{}", group.key),
+                    all_selected,
+                };
+                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions, motion);
+            }
+        }
+        // Nothing is grouped: one card holds every take the search kept, in the
+        // order it was captured.
+        LibraryView::None => {
+            let mut shown: Vec<&Recording> = library.recordings.iter().filter(|recording| query.matches_recording(recording)).collect();
+            shown.sort_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.path.cmp(&b.path)));
+            if !shown.is_empty() {
+                let all_selected = shown.iter().all(|recording| library.selected.contains(&recording.path));
+                let card = Card {
+                    title: "All takes".to_string(),
+                    range: None,
+                    meta: take_summary(&shown),
+                    recordings: &shown,
+                    key: "all-takes".to_string(),
                     all_selected,
                 };
                 group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions, motion);

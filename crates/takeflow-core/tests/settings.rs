@@ -4,7 +4,7 @@ use takeflow_core::settings::{
     apply_patch, apply_patch_in_scope, effective_gap, effective_numbering, effective_template, folder_key, load_checked_from, load_from, normalize, preset_for,
     preset_sets_more_than_names, save_to, with_gap, with_numbering, with_preset, SettingsPatch,
 };
-use takeflow_core::{NumberingScope, Settings};
+use takeflow_core::{NumberingScope, Settings, GAP_NONE};
 
 fn custom() -> Settings {
     Settings {
@@ -204,6 +204,14 @@ fn clearing_a_folder_s_preset_returns_its_gap_and_numbering_to_the_globals() {
     assert!(cleared.presets.is_empty());
     assert_eq!(effective_gap(&cleared, Some("C:\\recordings")), 30);
     assert_eq!(effective_numbering(&cleared, Some("C:\\recordings")), NumberingScope::Session);
+}
+
+#[test]
+fn no_gap_is_a_choice_a_folder_can_pin() {
+    let settings = with_gap(custom(), Some("C:\\recordings"), GAP_NONE);
+
+    assert_eq!(effective_gap(&settings, Some("C:\\recordings")), GAP_NONE, "the folder groups nothing");
+    assert_eq!(effective_gap(&settings, Some("D:\\other")), 30, "the other folders keep their gap");
 }
 
 #[test]

@@ -6,7 +6,7 @@
 //! `takeflow-mcp`, the server that ships beside this executable.
 
 use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Ui};
-use takeflow_core::{NumberingScope, GAP_CHOICES};
+use takeflow_core::{NumberingScope, GAP_CHOICES, GAP_NONE};
 
 use crate::format;
 use crate::state::{Library, LibraryView};
@@ -109,16 +109,20 @@ fn gap_card(ui: &mut Ui, library: &mut Library) {
                     library.set_gap(gap);
                 }
             }
+            // No gap at all: nothing is grouped into sessions, so every take is
+            // listed on its own.
+            if theme::chip(ui, "None", library.gap == GAP_NONE) {
+                library.set_gap(GAP_NONE);
+            }
         });
 
         ui.add_space(9.0);
-        theme::paragraph(
-            ui,
-            &format!("A new session starts when two takes are more than {} minutes apart.", library.gap),
-            FontId::proportional(11.0),
-            theme::MUTED,
-            16.0,
-        );
+        let sentence = if library.gap == GAP_NONE {
+            "Every take is a session of its own. Nothing is grouped by capture time.".to_string()
+        } else {
+            format!("A new session starts when two takes are more than {} minutes apart.", library.gap)
+        };
+        theme::paragraph(ui, &sentence, FontId::proportional(11.0), theme::MUTED, 16.0);
         // A folder keeps its own gap, so the choice does not silently change
         // every other folder the app might open later.
         if library.folder.is_some() {
@@ -145,17 +149,24 @@ fn view_card(ui: &mut Ui, library: &mut Library) {
             if theme::chip(ui, "Game or app", library.view == LibraryView::Apps) {
                 library.set_view(LibraryView::Apps);
             }
+            if theme::chip(ui, "None", library.view == LibraryView::None) {
+                library.set_view(LibraryView::None);
+            }
         });
 
         ui.add_space(9.0);
-        let named: usize = library.apps.iter().filter(|group| !group.is_unknown()).map(|group| group.recordings.len()).sum();
-        let text = if named > 0 {
-            format!(
-                "{named} of {} takes name their game or app. Takeflow reads the clip's title tag, then the file name; a recorder's numbered default carries neither.",
-                library.recordings.len()
-            )
+        let text = if library.view == LibraryView::None {
+            "Every take in one list, in the order it was captured. Nothing is grouped, so sessions and games do not split the folder up.".to_string()
         } else {
-            "Takeflow reads the game from the clip's title tag, then the file name. ShadowPlay, Medal and Outplayed names carry it; a recorder's numbered default does not.".to_string()
+            let named: usize = library.apps.iter().filter(|group| !group.is_unknown()).map(|group| group.recordings.len()).sum();
+            if named > 0 {
+                format!(
+                    "{named} of {} takes name their game or app. Takeflow reads the clip's title tag, then the file name; a recorder's numbered default carries neither.",
+                    library.recordings.len()
+                )
+            } else {
+                "Takeflow reads the game from the clip's title tag, then the file name. ShadowPlay, Medal and Outplayed names carry it; a recorder's numbered default does not.".to_string()
+            }
         };
         theme::paragraph(ui, &text, FontId::proportional(11.0), theme::MUTED, 16.0);
     });

@@ -4,7 +4,7 @@
 //! It lives in core, not the window, so what a report says can be tested without
 //! a GPU or a running app.
 
-use crate::model::{NumberingScope, ProbeStatus, Settings};
+use crate::model::{NumberingScope, ProbeStatus, Settings, GAP_NONE};
 use crate::settings::{config_path, effective_gap, effective_numbering, effective_template, preset_for};
 
 /// Everything the block reports, gathered by the caller so building it stays a
@@ -51,7 +51,11 @@ pub fn diagnostics_text(input: &Diagnostics<'_>) -> String {
         NumberingScope::Global => "across the folder",
         NumberingScope::Session => "restarts per session",
     };
-    lines.push(format!("numbering: {numbering}, session gap {} min", effective_gap(input.settings, input.folder)));
+    let gap = match effective_gap(input.settings, input.folder) {
+        GAP_NONE => "no session gap".to_string(),
+        gap => format!("session gap {gap} min"),
+    };
+    lines.push(format!("numbering: {numbering}, {gap}"));
 
     lines.join("\n")
 }

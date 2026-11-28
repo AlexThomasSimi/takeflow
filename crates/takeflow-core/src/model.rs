@@ -7,6 +7,11 @@ pub const VIDEO_EXTENSIONS: [&str; 11] = [".mp4", ".mkv", ".mov", ".avi", ".webm
 
 pub const GAP_CHOICES: [u32; 7] = [5, 10, 15, 30, 45, 60, 120];
 
+/// The gap that groups nothing: every take is a session of its own. It is the
+/// window's "None" chip, a choice beside `GAP_CHOICES` rather than one of them,
+/// because no chip offers "0 min".
+pub const GAP_NONE: u32 = 0;
+
 pub const DEFAULT_TEMPLATE: &str = "{n} - {fps}fps";
 
 /// Windows refuses a full path of 260 UTF-16 units or more, because `MAX_PATH`
@@ -39,7 +44,7 @@ pub fn video_extensions_phrase() -> String {
 
 /// The gap choices as one readable sentence, for the same reason.
 pub fn gap_choices_phrase() -> String {
-    and_list(GAP_CHOICES.iter().map(u32::to_string).collect())
+    format!("{} (or {GAP_NONE} for no session grouping)", and_list(GAP_CHOICES.iter().map(u32::to_string).collect()))
 }
 
 /// "a, b and c", the shape both phrases have.
@@ -55,7 +60,7 @@ fn and_list(items: Vec<String>) -> String {
 }
 
 pub fn is_gap_minutes(value: u32) -> bool {
-    GAP_CHOICES.contains(&value)
+    value == GAP_NONE || GAP_CHOICES.contains(&value)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

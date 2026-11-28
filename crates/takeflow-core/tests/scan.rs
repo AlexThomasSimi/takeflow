@@ -101,7 +101,8 @@ fn the_gap_sentence_names_every_choice() {
     for minutes in GAP_CHOICES {
         assert!(phrase.contains(&minutes.to_string()), "{minutes} missing from: {phrase}");
     }
-    assert!(phrase.ends_with("and 120"), "unexpected ending: {phrase}");
+    assert!(phrase.contains("and 120"), "unexpected gap list: {phrase}");
+    assert!(phrase.contains("(or 0 for no session grouping)"), "the no-gap choice is missing from: {phrase}");
 }
 
 #[test]

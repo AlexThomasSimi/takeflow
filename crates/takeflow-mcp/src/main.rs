@@ -5,9 +5,9 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use takeflow_core::naming::{format_duration, format_fps};
 use takeflow_core::{
-    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, load_settings, preset_for, preview_plan,
-    probe_status, read_library, rename_with_plan, save_settings_in_scope, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus, Recording,
-    SettingsPatch, GAP_CHOICES, SESSION_GROUPING,
+    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, is_gap_minutes, load_settings, preset_for,
+    preview_plan, probe_status, read_library, rename_with_plan, save_settings_in_scope, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus,
+    Recording, SettingsPatch, SESSION_GROUPING,
 };
 
 // The version an agent sees in the handshake has to be the build it is actually
@@ -173,8 +173,8 @@ fn tool_set_settings(args: &Value) -> Value {
         }
     }
     if let Some(gap) = args.get("gapMinutes").and_then(Value::as_u64) {
-        if !GAP_CHOICES.contains(&(gap as u32)) {
-            return tool_error(format!("gapMinutes must be one of {}.", GAP_CHOICES.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(", ")));
+        if gap > u64::from(u32::MAX) || !is_gap_minutes(gap as u32) {
+            return tool_error(format!("gapMinutes must be one of {}.", gap_choices_phrase()));
         }
     }
 
@@ -218,8 +218,8 @@ fn tool_scan(args: &Value) -> Value {
         Err(error) => return tool_error(error),
     };
     let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or_else(|| effective_gap(&settings, folder.to_str()));
-    if !GAP_CHOICES.contains(&gap) {
-        return tool_error(format!("gapMinutes must be one of {}.", GAP_CHOICES.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(", ")));
+    if !is_gap_minutes(gap) {
+        return tool_error(format!("gapMinutes must be one of {}.", gap_choices_phrase()));
     }
 
     let result = match read_library(&folder, settings.ffprobe_path.as_deref(), true, &|_| {}) {

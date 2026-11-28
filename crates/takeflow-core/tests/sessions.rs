@@ -1,4 +1,4 @@
-use takeflow_core::{capture_time_ms, group_into_sessions, sort_recordings, MediaInfo, Recording};
+use takeflow_core::{capture_time_ms, group_into_sessions, sort_recordings, MediaInfo, Recording, GAP_NONE};
 
 const BASE: i64 = 1_763_137_200_000;
 const MINUTE: i64 = 60_000;
@@ -34,6 +34,18 @@ fn a_single_recording_forms_one_session() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].index, 0);
     assert_eq!(names(&sessions[0]), vec!["a.mp4"]);
+}
+
+#[test]
+fn no_gap_gives_every_take_a_session_of_its_own() {
+    // Two takes captured at the same instant still split, because "None" means the
+    // list is not grouped at all rather than grouped by a very small gap.
+    let sessions = group_into_sessions(&[recording("a.mp4", 0.0), recording("b.mp4", 0.1), recording("c.mp4", 0.1)], GAP_NONE);
+
+    assert_eq!(sessions.len(), 3);
+    assert_eq!(names(&sessions[0]), vec!["a.mp4"]);
+    assert_eq!(names(&sessions[2]), vec!["c.mp4"]);
+    assert!(sessions.iter().all(|session| session.recordings.len() == 1));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use crate::model::{Recording, Session};
+use crate::model::{Recording, Session, GAP_NONE};
 
 /// What takes become sessions by, as one noun phrase: the MCP tool and the
 /// window's empty state complete it rather than keeping their own summary of the
@@ -37,7 +37,8 @@ fn title_of(recording: &Recording) -> Option<String> {
 }
 
 /// Groups recordings into sessions. A new session starts whenever the gap between
-/// two consecutive recordings (by capture time) is larger than the configured gap.
+/// two consecutive recordings (by capture time) is larger than the configured gap;
+/// a gap of `GAP_NONE` starts one for every take.
 ///
 /// A session takes the first title its takes carry, in capture order, so a folder
 /// where only one recording was named still gets a titled session rather than a
@@ -49,7 +50,7 @@ pub fn group_into_sessions(recordings: &[Recording], gap_minutes: u32) -> Vec<Se
 
     for recording in ordered {
         match sessions.last_mut() {
-            Some(current) if recording.created_at_ms - current.end_ms <= gap_ms => {
+            Some(current) if gap_minutes != GAP_NONE && recording.created_at_ms - current.end_ms <= gap_ms => {
                 let created = recording.created_at_ms;
                 if current.title.is_none() {
                     current.title = title_of(&recording);
