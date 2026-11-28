@@ -5,9 +5,9 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use takeflow_core::naming::{format_duration, format_fps};
 use takeflow_core::{
-    config_path, effective_template, gap_choices_phrase, group_into_sessions, load_settings, preset_for, preview_plan, probe_status, read_library,
-    rename_with_plan, save_settings, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus, Recording, SettingsPatch, GAP_CHOICES,
-    SESSION_GROUPING,
+    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, load_settings, preset_for, preview_plan,
+    probe_status, read_library, rename_with_plan, save_settings_in_scope, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus, Recording,
+    SettingsPatch, GAP_CHOICES, SESSION_GROUPING,
 };
 
 // The version an agent sees in the handshake has to be the build it is actually
@@ -134,23 +134,27 @@ fn selected_recordings(cache: &Cache, files: &Option<Vec<String>>) -> Result<Vec
 fn tool_get_settings() -> Value {
     let settings = load_settings();
     let probe: ProbeStatus = probe_status(settings.ffprobe_path.as_deref());
-    // The folder's preset decides the template, exactly like the window.
+    // The folder's preset decides the template, gap and numbering, exactly like
+    // the window, so an agent's plan matches what the dialog would show.
     let folder = settings.folder.clone();
     let template = effective_template(&settings, folder.as_deref()).to_string();
-    let scope = match (&folder, folder.as_deref().and_then(|folder| preset_for(&settings, folder))) {
+    let gap = effective_gap(&settings, folder.as_deref());
+    let numbering = effective_numbering(&settings, folder.as_deref());
+    let names = folder.as_deref().and_then(|folder| preset_for(&settings, folder)).and_then(|preset| preset.name_template.as_deref());
+    let scope = match (&folder, names) {
         (_, Some(_)) => "folder preset",
-        (Some(_), None) => "global (no preset for this folder)",
+        (Some(_), None) => "global (no names saved for this folder)",
         (None, None) => "global",
     };
     text_result(format!(
         "version: {}\nfolder: {}\ngapMinutes: {}\nnameTemplate: {}\nglobalTemplate: {}\ntemplateScope: {}\nnumbering: {}\nffprobe: {}\nconfig: {}",
         SERVER_VERSION,
         folder.unwrap_or_else(|| "(not set)".to_string()),
-        settings.gap_minutes,
+        gap,
         template,
         settings.name_template,
         scope,
-        match settings.numbering {
+        match numbering {
             NumberingScope::Global => "global",
             NumberingScope::Session => "session",
         },
@@ -174,22 +178,33 @@ fn tool_set_settings(args: &Value) -> Value {
         }
     }
 
-    match save_settings(settings_patch(args)) {
+    // A folder named in the call owns the gap and numbering it sets, exactly as
+    // if the chips were clicked with that folder open. The template stays global,
+    // which is where the MCP server has always put it.
+    let scope = args.get("folder").and_then(Value::as_str).map(str::to_string).filter(|folder| !folder.trim().is_empty());
+    match save_settings_in_scope(settings_patch(args), scope.as_deref()) {
         Ok(settings) => {
             if let Ok(mut cache) = CACHE.lock() {
                 *cache = None;
             }
             let in_effect = effective_template(&settings, settings.folder.as_deref()).to_string();
+            let gap = effective_gap(&settings, settings.folder.as_deref());
+            let numbering = effective_numbering(&settings, settings.folder.as_deref());
+            let saved_for = match scope.as_deref() {
+                Some(folder) => format!(" (gap and numbering saved for {folder})"),
+                None => String::new(),
+            };
             text_result(format!(
-                "Saved. folder={} gapMinutes={} globalTemplate={} inEffect={} numbering={}",
-                settings.folder.unwrap_or_else(|| "(not set)".to_string()),
-                settings.gap_minutes,
+                "Saved. folder={} gapMinutes={} globalTemplate={} inEffect={} numbering={}{}",
+                settings.folder.clone().unwrap_or_else(|| "(not set)".to_string()),
+                gap,
                 settings.name_template,
                 in_effect,
-                match settings.numbering {
+                match numbering {
                     NumberingScope::Global => "global",
                     NumberingScope::Session => "session",
-                }
+                },
+                saved_for
             ))
         }
         Err(error) => tool_error(error),
@@ -202,7 +217,7 @@ fn tool_scan(args: &Value) -> Value {
         Ok(folder) => folder,
         Err(error) => return tool_error(error),
     };
-    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or_else(|| effective_gap(&settings, folder.to_str()));
     if !GAP_CHOICES.contains(&gap) {
         return tool_error(format!("gapMinutes must be one of {}.", GAP_CHOICES.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(", ")));
     }
@@ -272,14 +287,14 @@ fn tool_preview(args: &Value) -> Value {
         Ok(recordings) => recordings,
         Err(error) => return tool_error(error),
     };
-    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or_else(|| effective_gap(&settings, folder.to_str()));
     // An explicit nameTemplate wins; otherwise the folder's preset, then the global one.
     let template = args.get("nameTemplate").and_then(Value::as_str).unwrap_or_else(|| effective_template(&settings, folder.to_str()));
     let numbering = args
         .get("numbering")
         .and_then(Value::as_str)
         .map(|value| if value == "session" { NumberingScope::Session } else { NumberingScope::Global })
-        .unwrap_or(settings.numbering);
+        .unwrap_or_else(|| effective_numbering(&settings, folder.to_str()));
 
     let plan = match preview_plan(&folder, &recordings, &PlanOptions { template, numbering, gap_minutes: gap, only_paths: None }) {
         Ok(plan) => plan,
@@ -324,14 +339,14 @@ fn tool_rename(args: &Value) -> Value {
         Ok(recordings) => recordings,
         Err(error) => return tool_error(error),
     };
-    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or_else(|| effective_gap(&settings, folder.to_str()));
     // The rename has to use the same template the window would for this folder.
     let template = args.get("nameTemplate").and_then(Value::as_str).unwrap_or_else(|| effective_template(&settings, folder.to_str()));
     let numbering = args
         .get("numbering")
         .and_then(Value::as_str)
         .map(|value| if value == "session" { NumberingScope::Session } else { NumberingScope::Global })
-        .unwrap_or(settings.numbering);
+        .unwrap_or_else(|| effective_numbering(&settings, folder.to_str()));
 
     let only_paths: Vec<String> = recordings.iter().map(|recording| recording.path.clone()).collect();
     let outcome = rename_with_plan(&folder, &recordings, &PlanOptions { template, numbering, gap_minutes: gap, only_paths: Some(only_paths) }, true);
@@ -372,16 +387,20 @@ fn tool_definitions() -> Vec<Value> {
             "name": "takeflow_set_settings",
             "title": "Update Takeflow settings",
             "description": format!(
-                "Persist the recording folder, session gap ({} minutes), the global name template such as \"{{n}} - {{fps}}fps\", or numbering scope. A folder with its own template keeps it.",
+                "Persist the recording folder, session gap ({} minutes), the global name template such as \"{{n}} - {{fps}}fps\", or numbering scope. A gap or numbering saved with a folder goes into that folder's preset, so other folders keep their own; a folder with its own template keeps it.",
                 gap_choices_phrase()
             ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "folder": { "type": "string", "description": "Absolute path to the recordings folder." },
-                    "gapMinutes": { "type": "number", "description": format!("Session gap in minutes: {}.", gap_choices_phrase()) },
+                    "gapMinutes": { "type": "number", "description": format!("Session gap in minutes: {}. Saved for `folder` when one is given, otherwise globally.", gap_choices_phrase()) },
                     "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session} {app} {title}" },
-                    "numbering": { "type": "string", "enum": ["global", "session"] }
+                    "numbering": {
+                        "type": "string",
+                        "enum": ["global", "session"],
+                        "description": "Where the counter runs: across the folder, or restarting per session. Saved like gapMinutes."
+                    }
                 },
                 "additionalProperties": false
             }

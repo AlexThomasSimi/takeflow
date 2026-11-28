@@ -167,6 +167,12 @@ impl Takeflow {
         if drag.drag_started() {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
+        // The OS moves a window handed to `StartDrag`, and frames drawn while it
+        // moves can leave the previous titlebar at its old offset, which reads as
+        // a second set of window buttons. Keep painting through the drag.
+        if drag.dragged() {
+            ctx.request_repaint();
+        }
         if drag.double_clicked() {
             let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));

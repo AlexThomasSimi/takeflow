@@ -119,6 +119,12 @@ fn gap_card(ui: &mut Ui, library: &mut Library) {
             theme::MUTED,
             16.0,
         );
+        // A folder keeps its own gap, so the choice does not silently change
+        // every other folder the app might open later.
+        if library.folder.is_some() {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new("Saved for this folder, not the others.").size(10.0).color(theme::FAINT)).truncate());
+        }
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);
@@ -196,6 +202,10 @@ fn template_card(ui: &mut Ui, library: &mut Library) {
                 library.set_numbering(NumberingScope::Session);
             }
         });
+        if library.folder.is_some() && !library.editing_global {
+            ui.add_space(6.0);
+            ui.label(RichText::new("Saved for this folder.").size(10.0).color(theme::FAINT));
+        }
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);
@@ -216,7 +226,7 @@ fn template_scope(ui: &mut Ui, library: &mut Library) {
     } else {
         match (&folder, preset) {
             (Some(folder), true) => (format!("Saved for {folder}"), theme::OK),
-            (Some(_), false) => ("Global template (no preset for this folder)".to_string(), theme::FAINT),
+            (Some(_), false) => ("Global template (no names saved for this folder)".to_string(), theme::FAINT),
             (None, _) => ("Global template".to_string(), theme::FAINT),
         }
     };
@@ -236,7 +246,7 @@ fn template_scope(ui: &mut Ui, library: &mut Library) {
                 library.edit_folder_template();
             }
         } else {
-            if preset && theme::button(ui, "Use global", theme::Kind::Ghost, true, true) {
+            if library.folder_has_preset() && theme::button(ui, "Use global", theme::Kind::Ghost, true, true) {
                 library.use_global_template();
             }
             if theme::button(ui, "Edit global", theme::Kind::Ghost, true, true) {
@@ -244,6 +254,13 @@ fn template_scope(ui: &mut Ui, library: &mut Library) {
             }
         }
     });
+
+    // The button drops the whole preset, not just its names, so say so before
+    // it is clicked and a saved gap or numbering quietly changes.
+    if library.folder_has_preset() && !library.editing_global && library.use_global_clears_scope() {
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new("Use global also clears this folder's gap and numbering.").size(10.0).color(theme::FAINT)).truncate());
+    }
 }
 
 fn probe_card(ui: &mut Ui, library: &mut Library) {

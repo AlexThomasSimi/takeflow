@@ -1,7 +1,8 @@
 use std::fs;
 
 use takeflow_core::settings::{
-    apply_patch, effective_template, folder_key, load_checked_from, load_from, normalize, preset_for, save_to, with_preset, SettingsPatch,
+    apply_patch, apply_patch_in_scope, effective_gap, effective_numbering, effective_template, folder_key, load_checked_from, load_from, normalize, preset_for,
+    preset_sets_more_than_names, save_to, with_gap, with_numbering, with_preset, SettingsPatch,
 };
 use takeflow_core::{NumberingScope, Settings};
 
@@ -163,6 +164,115 @@ fn a_preset_that_cannot_number_takes_is_refused() {
 }
 
 #[test]
+fn a_folder_can_pin_its_own_gap_and_numbering() {
+    let settings = with_gap(custom(), Some("C:\\recordings"), 5);
+    let settings = with_numbering(settings, Some("C:\\recordings"), NumberingScope::Global);
+
+    assert_eq!(effective_gap(&settings, Some("C:\\recordings")), 5);
+    assert_eq!(effective_numbering(&settings, Some("C:\\recordings")), NumberingScope::Global);
+    // Every other folder, and the app with none open, keeps the global scope.
+    assert_eq!(effective_gap(&settings, Some("D:\\other")), 30);
+    assert_eq!(effective_numbering(&settings, Some("D:\\other")), NumberingScope::Session);
+    assert_eq!(effective_gap(&settings, None), 30);
+    assert_eq!(effective_numbering(&settings, None), NumberingScope::Session);
+}
+
+#[test]
+fn pinning_a_gap_does_not_pin_the_folder_s_names() {
+    let settings = with_gap(custom(), Some("C:\\recordings"), 5);
+
+    assert_eq!(preset_for(&settings, "C:\\recordings").and_then(|preset| preset.name_template.as_deref()), None);
+    assert_eq!(effective_template(&settings, Some("C:\\recordings")), "{session}.{n} - {fps}fps", "the names still follow the global template");
+}
+
+#[test]
+fn naming_a_folder_and_choosing_its_gap_share_one_preset() {
+    let settings = with_gap(custom(), Some("C:\\recordings"), 60);
+    let settings = with_preset(settings, "C:\\recordings", Some("{n} - {date}"));
+
+    assert_eq!(settings.presets.len(), 1, "a folder has one scope, not one per setting");
+    assert_eq!(effective_gap(&settings, Some("C:\\recordings")), 60, "naming the folder must not drop the gap it saved");
+    assert_eq!(effective_template(&settings, Some("C:\\recordings")), "{n} - {date}");
+}
+
+#[test]
+fn clearing_a_folder_s_preset_returns_its_gap_and_numbering_to_the_globals() {
+    let settings = with_gap(custom(), Some("C:\\recordings"), 5);
+    let settings = with_numbering(settings, Some("C:\\recordings"), NumberingScope::Global);
+    let cleared = with_preset(settings, "C:\\recordings", None);
+
+    assert!(cleared.presets.is_empty());
+    assert_eq!(effective_gap(&cleared, Some("C:\\recordings")), 30);
+    assert_eq!(effective_numbering(&cleared, Some("C:\\recordings")), NumberingScope::Session);
+}
+
+#[test]
+fn a_gap_the_app_does_not_offer_is_not_stored_for_a_folder() {
+    let settings = with_gap(custom(), Some("C:\\recordings"), 7);
+
+    assert!(settings.presets.is_empty(), "a gap no chip offers would group by a number the window cannot show");
+    assert_eq!(effective_gap(&settings, Some("C:\\recordings")), 30);
+}
+
+#[test]
+fn with_no_folder_open_a_gap_or_numbering_choice_is_the_global_one() {
+    let settings = with_numbering(with_gap(custom(), None, 45), None, NumberingScope::Global);
+
+    assert!(settings.presets.is_empty(), "there is no folder to attach a preset to");
+    assert_eq!(settings.gap_minutes, 45);
+    assert_eq!(settings.numbering, NumberingScope::Global);
+    assert_eq!(effective_gap(&settings, Some("C:\\recordings")), 45);
+}
+
+#[test]
+fn a_preset_from_before_folder_gaps_still_loads() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    fs::write(
+        &path,
+        r#"{"folder":null,"gapMinutes":30,"nameTemplate":"{n}","numbering":"session","ffprobePath":null,"presets":{"c:\\recordings":{"nameTemplate":"{date} - {n}"}}}"#,
+    )
+    .expect("write");
+
+    let loaded = load_from(&path).expect("load");
+
+    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{date} - {n}");
+    assert_eq!(effective_gap(&loaded, Some("C:\\recordings")), 30, "an older preset follows the global gap");
+    assert_eq!(effective_numbering(&loaded, Some("C:\\recordings")), NumberingScope::Session);
+}
+
+#[test]
+fn a_stored_gap_the_app_does_not_offer_falls_back_without_losing_the_names() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    fs::write(
+        &path,
+        r#"{"folder":null,"gapMinutes":30,"nameTemplate":"{n}","numbering":"global","ffprobePath":null,"presets":{"c:\\recordings":{"nameTemplate":"{date} - {n}","gapMinutes":7}}}"#,
+    )
+    .expect("write");
+
+    let loaded = load_from(&path).expect("load");
+
+    assert_eq!(effective_gap(&loaded, Some("C:\\recordings")), 30, "the bad field falls back on its own");
+    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{date} - {n}", "the folder keeps the names it saved");
+}
+
+#[test]
+fn a_folder_s_gap_and_numbering_round_trip_through_disk() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("config.json");
+    let settings = with_gap(custom(), Some("C:\\recordings"), 45);
+    let settings = with_numbering(settings, Some("C:\\recordings"), NumberingScope::Global);
+
+    save_to(&path, &settings).expect("save");
+    let loaded = load_from(&path).expect("load");
+
+    assert_eq!(loaded, settings);
+    assert_eq!(effective_gap(&loaded, Some("C:\\recordings")), 45);
+    assert_eq!(effective_numbering(&loaded, Some("C:\\recordings")), NumberingScope::Global);
+}
+
+#[test]
 fn a_settings_file_from_before_presets_still_loads() {
     let temp = tempfile::tempdir().expect("temp dir");
     let path = temp.path().join("config.json");
@@ -190,6 +300,51 @@ fn presets_round_trip_through_disk() {
 
     assert_eq!(loaded, settings);
     assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{n} - {date}");
+}
+
+#[test]
+fn a_patch_for_a_named_folder_puts_its_gap_and_numbering_in_that_folder() {
+    let patched = apply_patch_in_scope(
+        custom(),
+        SettingsPatch {
+            folder: Some("D:\\takes".to_string()),
+            gap_minutes: Some(5),
+            numbering: Some(NumberingScope::Global),
+            name_template: Some("{n} - {app}".to_string()),
+            ..Default::default()
+        },
+        Some("D:\\takes"),
+    );
+
+    assert_eq!(patched.folder.as_deref(), Some("D:\\takes"));
+    assert_eq!(patched.gap_minutes, 30, "the global gap is left alone");
+    assert_eq!(patched.numbering, NumberingScope::Session, "and so is the global numbering");
+    assert_eq!(effective_gap(&patched, Some("D:\\takes")), 5);
+    assert_eq!(effective_numbering(&patched, Some("D:\\takes")), NumberingScope::Global);
+    assert_eq!(patched.name_template, "{n} - {app}", "a template in the patch stays global");
+    assert_eq!(effective_template(&patched, Some("D:\\takes")), "{n} - {app}");
+}
+
+#[test]
+fn a_patch_without_a_named_folder_keeps_the_gap_and_numbering_global() {
+    let patched = apply_patch_in_scope(custom(), SettingsPatch { gap_minutes: Some(5), numbering: Some(NumberingScope::Global), ..Default::default() }, None);
+
+    assert_eq!(patched.gap_minutes, 5);
+    assert_eq!(patched.numbering, NumberingScope::Global);
+    assert!(patched.presets.is_empty(), "no preset is created for the open folder");
+}
+
+#[test]
+fn only_a_preset_that_pins_a_gap_or_numbering_warns_about_use_global() {
+    let names_only = with_preset(custom(), "C:\\recordings", Some("{n} - {date}"));
+    assert!(!preset_sets_more_than_names(&names_only, "C:\\recordings"));
+    assert!(!preset_sets_more_than_names(&names_only, "C:\\elsewhere"), "a folder with no preset has nothing to clear");
+
+    let with_gap = with_gap(names_only, Some("C:\\recordings"), 45);
+    assert!(preset_sets_more_than_names(&with_gap, "C:\\recordings"));
+
+    let with_numbering = with_numbering(custom(), Some("C:\\recordings"), NumberingScope::Session);
+    assert!(preset_sets_more_than_names(&with_numbering, "C:\\recordings"));
 }
 
 #[test]

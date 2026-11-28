@@ -116,11 +116,18 @@ pub enum NumberingScope {
 }
 
 /// A naming scheme that belongs to one folder. Anything a folder does not set
-/// falls back to the settings' own fields.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// falls back to the settings' own fields, so a folder that only pins its
+/// session gap still follows the global template, and one that only pins a
+/// template still follows the global gap.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct NamePreset {
-    pub name_template: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_template: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap_minutes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbering: Option<NumberingScope>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

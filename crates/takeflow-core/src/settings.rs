@@ -72,9 +72,21 @@ pub fn normalize(mut settings: Settings) -> Settings {
     if settings.ffprobe_path.as_ref().map(|path| path.trim().is_empty()).unwrap_or(false) {
         settings.ffprobe_path = None;
     }
-    // A preset that cannot render a unique name would break renaming for one
-    // folder only, so drop it and let that folder fall back to the global one.
-    settings.presets.retain(|key, preset| !key.trim().is_empty() && preset.name_template.contains("{n}"));
+    // A field a preset cannot use is dropped rather than the whole preset: a
+    // folder with an unrenderable template still gets to keep the gap it chose,
+    // and every dropped field falls back to the global setting on its own.
+    for preset in settings.presets.values_mut() {
+        if preset.name_template.as_ref().is_some_and(|template| !template.contains("{n}")) {
+            preset.name_template = None;
+        }
+        if preset.gap_minutes.is_some_and(|gap| !is_gap_minutes(gap)) {
+            preset.gap_minutes = None;
+        }
+    }
+    // A preset that pins nothing is the global scope wearing a folder's name.
+    settings
+        .presets
+        .retain(|key, preset| !key.trim().is_empty() && (preset.name_template.is_some() || preset.gap_minutes.is_some() || preset.numbering.is_some()));
     settings
 }
 
@@ -93,10 +105,32 @@ pub fn preset_for<'a>(settings: &'a Settings, folder: &str) -> Option<&'a NamePr
     settings.presets.get(&folder_key(folder))
 }
 
+/// True when dropping the folder's preset would reset more than its names: the
+/// preset pins a gap or numbering of its own. The window warns about this next
+/// to "Use global", which clears the whole scope.
+pub fn preset_sets_more_than_names(settings: &Settings, folder: &str) -> bool {
+    preset_for(settings, folder).is_some_and(|preset| preset.gap_minutes.is_some() || preset.numbering.is_some())
+}
+
+fn preset_field<'a, T>(settings: &'a Settings, folder: Option<&str>, pick: impl Fn(&'a NamePreset) -> Option<T>) -> Option<T> {
+    folder.and_then(|folder| preset_for(settings, folder)).and_then(pick)
+}
+
 /// The template a rename in `folder` has to use: the folder's own preset when it
 /// has one, otherwise the global template.
 pub fn effective_template<'a>(settings: &'a Settings, folder: Option<&str>) -> &'a str {
-    folder.and_then(|folder| preset_for(settings, folder)).map(|preset| preset.name_template.as_str()).unwrap_or(settings.name_template.as_str())
+    preset_field(settings, folder, |preset| preset.name_template.as_deref()).unwrap_or(settings.name_template.as_str())
+}
+
+/// The gap a scan of `folder` groups sessions by: the folder's own when it set
+/// one, otherwise the global gap.
+pub fn effective_gap(settings: &Settings, folder: Option<&str>) -> u32 {
+    preset_field(settings, folder, |preset| preset.gap_minutes).unwrap_or(settings.gap_minutes)
+}
+
+/// Whether a rename in `folder` counts across it or restarts per session.
+pub fn effective_numbering(settings: &Settings, folder: Option<&str>) -> NumberingScope {
+    preset_field(settings, folder, |preset| preset.numbering).unwrap_or(settings.numbering)
 }
 
 /// Adds, replaces, or (with `None`) removes the preset for a folder. A template
@@ -109,14 +143,68 @@ pub fn with_preset(mut settings: Settings, folder: &str, template: Option<&str>)
     }
     match template {
         Some(template) if template.contains("{n}") => {
-            settings.presets.insert(key, NamePreset { name_template: template.to_string() });
+            // A preset that already pins a gap or numbering keeps it: naming a
+            // folder must not quietly reset the rest of its scope.
+            settings.presets.entry(key).or_default().name_template = Some(template.to_string());
         }
         Some(_) => {}
         None => {
+            // Clearing a preset clears the whole scope, which is what makes
+            // "use the global settings again" mean one thing.
             settings.presets.remove(&key);
         }
     }
     settings
+}
+
+/// The settings a gap choice means. With a folder open the choice is saved to
+/// that folder's preset — creating one if it has none — so the next folder, and
+/// the app with none open, keep their own; with no folder open it is the global
+/// gap. A gap no chip offers is refused rather than stored.
+pub fn with_gap(settings: Settings, folder: Option<&str>, gap: u32) -> Settings {
+    if !is_gap_minutes(gap) {
+        return settings;
+    }
+    with_scope(settings, folder, |preset| preset.gap_minutes = Some(gap), |global| global.gap_minutes = gap)
+}
+
+/// Same rule as `with_gap`, for where the counter runs.
+pub fn with_numbering(settings: Settings, folder: Option<&str>, numbering: NumberingScope) -> Settings {
+    with_scope(settings, folder, |preset| preset.numbering = Some(numbering), |global| global.numbering = numbering)
+}
+
+fn with_scope(
+    mut settings: Settings,
+    folder: Option<&str>,
+    save_to_preset: impl FnOnce(&mut NamePreset),
+    save_to_global: impl FnOnce(&mut Settings),
+) -> Settings {
+    match folder {
+        Some(folder) => {
+            let key = folder_key(folder);
+            if key.is_empty() {
+                return settings;
+            }
+            save_to_preset(settings.presets.entry(key).or_default());
+        }
+        None => save_to_global(&mut settings),
+    }
+    normalize(settings)
+}
+
+/// Persists a gap choice for one folder (or the whole app) and returns the
+/// settings as saved.
+pub fn save_gap(folder: Option<&str>, gap: u32) -> Result<Settings, String> {
+    let next = with_gap(load_settings(), folder, gap);
+    save_to(&config_path(), &next)?;
+    Ok(next)
+}
+
+/// Persists a numbering choice for one folder (or the whole app).
+pub fn save_numbering(folder: Option<&str>, numbering: NumberingScope) -> Result<Settings, String> {
+    let next = with_numbering(load_settings(), folder, numbering);
+    save_to(&config_path(), &next)?;
+    Ok(next)
 }
 
 /// Persists a preset change for one folder and returns the settings as saved.
@@ -150,6 +238,30 @@ pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {
         settings.reduce_motion = reduce;
     }
     normalize(settings)
+}
+
+/// `apply_patch`, except a gap and numbering in the patch go to `scope`'s
+/// preset when a folder is named — the same rule the window's chips follow —
+/// while the rest of the patch, the template included, stays global. A `None`
+/// scope keeps the old behaviour of writing both globally.
+pub fn apply_patch_in_scope(mut settings: Settings, mut patch: SettingsPatch, scope: Option<&str>) -> Settings {
+    let gap = patch.gap_minutes.take();
+    let numbering = patch.numbering.take();
+    settings = apply_patch(settings, patch);
+    if let Some(gap) = gap {
+        settings = with_gap(settings, scope, gap);
+    }
+    if let Some(numbering) = numbering {
+        settings = with_numbering(settings, scope, numbering);
+    }
+    normalize(settings)
+}
+
+/// Persists a patch with the folder scoping of `apply_patch_in_scope`.
+pub fn save_settings_in_scope(patch: SettingsPatch, scope: Option<&str>) -> Result<Settings, String> {
+    let next = apply_patch_in_scope(load_settings(), patch, scope);
+    save_to(&config_path(), &next)?;
+    Ok(next)
 }
 
 fn read_settings(path: &Path) -> Result<Settings, String> {

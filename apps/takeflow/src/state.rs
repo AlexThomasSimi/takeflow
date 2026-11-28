@@ -14,11 +14,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use takeflow_core::{
-    diagnostics_text, effective_template, free_variant, group_by_app, group_into_sessions, history_path, journal_path, list_takes, load_history_from,
-    load_journal_from, load_settings_checked, now_ms, preset_for, preview_plan, probe_status, read_library_streamed, recover_from, rename_ready_entries,
-    retarget_entry, save_history_to, save_preset, save_settings, settled_missing, settled_new_takes, stamps_of, undo_last_rename, AppGroup, Diagnostics, Focus,
-    NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Query, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session,
-    Settings, SettingsPatch, UndoRecord, WatchReport,
+    diagnostics_text, effective_gap, effective_numbering, effective_template, free_variant, group_by_app, group_into_sessions, history_path, journal_path,
+    list_takes, load_history_from, load_journal_from, load_settings_checked, now_ms, preset_for, preset_sets_more_than_names, preview_plan, probe_status,
+    read_library_streamed, recover_from, rename_ready_entries, retarget_entry, save_gap, save_history_to, save_numbering, save_preset, save_settings,
+    settled_missing, settled_new_takes, stamps_of, undo_last_rename, AppGroup, Diagnostics, Focus, NumberingScope, PlanConflict, PlanOptions, ProbeStatus,
+    Query, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord, WatchReport,
 };
 
 enum ScanMessage {
@@ -187,13 +187,19 @@ impl Library {
         let settings = loaded.settings;
         let probe = probe_status(settings.ffprobe_path.as_deref());
         let history = load_history_from(&history_path());
+        // The open folder's own scope is what the window shows; a folder that
+        // pins nothing reads the global values.
+        let folder = settings.folder.clone();
+        let gap = effective_gap(&settings, folder.as_deref());
+        let numbering = effective_numbering(&settings, folder.as_deref());
+        let template = effective_template(&settings, folder.as_deref()).to_string();
         Self {
-            folder: settings.folder.clone(),
-            gap: settings.gap_minutes,
-            template: effective_template(&settings, settings.folder.as_deref()).to_string(),
+            folder,
+            gap,
+            template,
             template_dirty: false,
             editing_global: false,
-            numbering: settings.numbering,
+            numbering,
             probe,
             settings,
             config_problem: loaded.problem,
@@ -561,10 +567,11 @@ impl Library {
 
         self.config_problem = None;
         self.settings = loaded.settings;
-        self.gap = self.settings.gap_minutes;
-        self.numbering = self.settings.numbering;
         self.probe = probe_status(self.settings.ffprobe_path.as_deref());
         self.folder = self.settings.folder.clone();
+        // The file may have changed the folder's own scope, not just the globals.
+        self.gap = effective_gap(&self.settings, self.folder.as_deref());
+        self.numbering = effective_numbering(&self.settings, self.folder.as_deref());
         self.template = effective_template(&self.settings, self.folder.as_deref()).to_string();
         self.template_dirty = false;
         self.editing_global = false;
@@ -589,7 +596,10 @@ impl Library {
     pub fn set_folder(&mut self, path: String) {
         self.persist(SettingsPatch { folder: Some(path.clone()), ..Default::default() });
         self.folder = Some(path.clone());
-        // The open folder decides which template is in effect.
+        // The open folder decides which scope is in effect: its own names, gap
+        // and numbering, with the global ones behind whatever it does not set.
+        self.gap = effective_gap(&self.settings, Some(path.as_str()));
+        self.numbering = effective_numbering(&self.settings, Some(path.as_str()));
         self.template = effective_template(&self.settings, Some(path.as_str())).to_string();
         self.template_dirty = false;
         self.editing_global = false;
@@ -650,13 +660,20 @@ impl Library {
         }
     }
 
+    /// A gap choice belongs to the open folder when there is one, so two
+    /// folders can group differently; with none open it is the global gap.
     pub fn set_gap(&mut self, gap: u32) {
         if gap == self.gap {
             return;
         }
-        self.gap = gap;
-        self.persist(SettingsPatch { gap_minutes: Some(gap), ..Default::default() });
-        self.sessions = group_into_sessions(&self.recordings, gap);
+        match save_gap(self.folder.as_deref(), gap) {
+            Ok(settings) => {
+                self.settings = settings;
+                self.gap = effective_gap(&self.settings, self.folder.as_deref());
+            }
+            Err(error) => self.toast = Some(Toast::new(error, true)),
+        }
+        self.sessions = group_into_sessions(&self.recordings, self.gap);
         self.recompute_plan();
     }
 
@@ -674,12 +691,19 @@ impl Library {
         self.persist(SettingsPatch { reduce_motion: Some(reduce), ..Default::default() });
     }
 
+    /// Numbering follows the gap: the open folder keeps its own, the app with
+    /// no folder open writes the global choice.
     pub fn set_numbering(&mut self, numbering: NumberingScope) {
         if numbering == self.numbering {
             return;
         }
-        self.numbering = numbering;
-        self.persist(SettingsPatch { numbering: Some(numbering), ..Default::default() });
+        match save_numbering(self.folder.as_deref(), numbering) {
+            Ok(settings) => {
+                self.settings = settings;
+                self.numbering = effective_numbering(&self.settings, self.folder.as_deref());
+            }
+            Err(error) => self.toast = Some(Toast::new(error, true)),
+        }
         self.recompute_plan();
     }
 
@@ -697,10 +721,23 @@ impl Library {
         self.save_due = Some(Instant::now() + Duration::from_millis(400));
     }
 
-    /// True when the open folder has a template of its own rather than the
-    /// global one.
+    /// True when the open folder has names of its own rather than the global
+    /// template. A folder that only pins its gap has a preset and still counts
+    /// as following the global template.
     pub fn template_is_preset(&self) -> bool {
-        self.folder.as_deref().is_some_and(|folder| preset_for(&self.settings, folder).is_some())
+        self.folder.as_deref().and_then(|folder| preset_for(&self.settings, folder)).is_some_and(|preset| preset.name_template.is_some())
+    }
+
+    /// True when the open folder has saved anything of its own, so there is a
+    /// scope for "Use global" to clear even if it holds no names.
+    pub fn folder_has_preset(&self) -> bool {
+        self.folder.as_deref().and_then(|folder| preset_for(&self.settings, folder)).is_some()
+    }
+
+    /// True when "Use global" would clear more than the folder's names, because
+    /// its preset also pins a gap or numbering.
+    pub fn use_global_clears_scope(&self) -> bool {
+        self.folder.as_deref().is_some_and(|folder| preset_sets_more_than_names(&self.settings, folder))
     }
 
     /// The template a rename would use right now. While the global template is
@@ -763,8 +800,13 @@ impl Library {
                 self.editing_global = false;
                 self.template = self.settings.name_template.clone();
                 self.template_dirty = false;
+                // Dropping the preset drops the whole scope, so the folder's gap
+                // and numbering return to the global ones with it.
+                self.gap = effective_gap(&self.settings, self.folder.as_deref());
+                self.numbering = effective_numbering(&self.settings, self.folder.as_deref());
+                self.sessions = group_into_sessions(&self.recordings, self.gap);
                 self.recompute_plan();
-                self.toast = Some(Toast::new("This folder uses the global template again.", false));
+                self.toast = Some(Toast::new("This folder uses the global settings again.", false));
             }
             Err(error) => self.toast = Some(Toast::new(error, true)),
         }

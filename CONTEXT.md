@@ -137,9 +137,24 @@ with defaults. Do not "helpfully" rewrite that file.
   run, and a run that moved nothing is not recorded. An older build's single
   `last-rename.json` is read as the newest run once and removed when the history
   is written, so an undone run cannot come back from it.
-- Settings are JSON in `%APPDATA%\Takeflow\config.json`; per-folder name presets
-  are keyed by `folder_key`, and `effective_template` is the single resolver used
-  by preview, rename and MCP.
+- Settings are JSON in `%APPDATA%\Takeflow\config.json`; a per-folder preset is
+  that folder's whole scope — names, session gap and numbering — keyed by
+  `folder_key`, and every field is optional, so what a folder does not set falls
+  back to the global value. `effective_template`, `effective_gap` and
+  `effective_numbering` are the resolvers the window, the diagnostics block and
+  the MCP server all read, which is what keeps an agent's plan identical to the
+  dialog's. `with_gap` / `with_numbering` write the open folder's preset —
+  creating it, and pinning nothing else — and the global value when no folder is
+  open; `with_preset(…, None)` clears all three at once, which is why the
+  window's "Use global" also returns that folder's gap and numbering, and why
+  the button carries a line saying so whenever the folder's preset pins either
+  of them. `save_settings_in_scope` is what the MCP `set_settings` tool calls:
+  a gap and numbering go to the folder named in the call, like the window's
+  chips, while the template stays global. A field a
+  preset cannot use (a template without `{n}`, a gap no chip offers) is dropped
+  on load and falls back on its own, so it cannot cost the folder the rest of
+  its scope. In the window the gap card and the numbering radios each say when a
+  choice is being saved for the open folder rather than for every folder.
 - A `config.json` that cannot be read is reported in the window and never
   written over: `load_settings_checked` returns the file's error beside default
   settings, `save_to` refuses while the file is unreadable, and a *missing*
@@ -209,16 +224,18 @@ agent's MCP setup, so ask before wiring one in.
 
 ## Where it stands
 
-Version 0.2.3, 171 tests, `rust-ui` eleven commits ahead of `origin`: the rename
-journal and recovery card, the probe cache, per-take naming, the folder watch,
-settings that survive a bad file, the listing before probing, recorder-neutral
-copy with `{title}`, and now the rename history are local and not pushed.
+Version 0.2.3, 204 tests, `rust-ui` well ahead of `origin`: the rename journal and
+recovery card, the probe cache, per-take naming, the folder watch, settings that
+survive a bad file, the listing before probing, recorder-neutral copy with
+`{title}`, the rename history, search, keyboard selection in the review and
+per-folder scopes are local and not pushed.
 `origin` is at `54d1ffe` (a docs commit already part of this history). The
 portable zip in `packaging/windows/`, rebuilt on 2026-11-24 from `3f23d83`,
 carries the GL switch and the visual fixes but none of the newer work.
 Backlog order, now that scan performance, removals in the watch, session titles,
-`{title}` and multi-step undo are in: search over names, apps and sessions, then
-keyboard selection in the review, then per-folder gap and numbering.
+`{title}`, multi-step undo, search, keyboard selection in the review and
+per-folder gap and numbering are in: reveal a take in Explorer, copy its path,
+then recent folders.
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,
