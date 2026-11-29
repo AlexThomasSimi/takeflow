@@ -1160,3 +1160,28 @@ fn shell_open(path: &Path) -> std::io::Result<()> {
 fn shell_open(path: &Path) -> std::io::Result<()> {
     std::process::Command::new("xdg-open").arg(path).spawn().map(|_| ())
 }
+
+/// Show a take in the platform's file manager with the file itself selected.
+/// This is the same shell hand-off as `shell_open`, with the extra switch each
+/// platform needs to highlight one entry in its folder.
+pub fn reveal_in_explorer(path: &str) -> std::io::Result<()> {
+    reveal_path(Path::new(path))
+}
+
+#[cfg(windows)]
+fn reveal_path(path: &Path) -> std::io::Result<()> {
+    // explorer's `/select,` switch takes the object right after the comma; the
+    // whole argument is quoted by `Command` when the path has spaces.
+    std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn().map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_path(path: &Path) -> std::io::Result<()> {
+    std::process::Command::new("open").arg("-R").arg(path).spawn().map(|_| ())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn reveal_path(path: &Path) -> std::io::Result<()> {
+    // xdg-open cannot select a file, so it opens the folder that holds it.
+    std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn().map(|_| ())
+}

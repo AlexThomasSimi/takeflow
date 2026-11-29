@@ -5,7 +5,7 @@ first ten tool calls aren't rediscovery. `AGENTS.md` holds the rules; this holds
 the environment, the numbers and the traps. Read this, then `AGENTS.md`, then the
 file you actually came for.
 
-Last updated: 2026-11-25, version 0.2.3, branch `rust-ui`.
+Last updated: 2026-11-29, version 0.2.3, branch `rust-ui`.
 
 ## What this is
 
@@ -218,9 +218,23 @@ Agent tooling for when a job is porting or reverse engineering, not UI:
 [rust-anything](https://github.com/erkamyaman/rust-anything) (record a TS/Python/C/Go/Ruby/Java
 app's behaviour, port it to Rust piece by piece, prove each piece matches) and
 [REA](https://github.com/morluto/rea) (MCP-driven reverse engineering of binaries, Electron apps,
-.NET assemblies and sites). Neither is installed on this machine: no `rea` on PATH, no npm
-global package, no `~/.rea`. Both are MIT and local-first; installing either changes the
-agent's MCP setup, so ask before wiring one in.
+.NET assemblies and sites).
+
+**rust-anything is installed (2026-11-29, v5.0.2).** `cargo install rust-anything` put
+`rust-anything.exe` (30 MB) in `C:\Users\Alex\.cargo\bin`. `rust-anything setup` registered its
+MCP server (`rust-anything mcp`) in `~/.codex/config.toml` under `[mcp_servers.rust-anything]`
+and copied the workflow skill to `~/.codex/skills/rust-anything/` (`SKILL.md`, `whole-app.md`,
+`languages/`). Only Codex was detected — Claude Code, Cursor, Gemini CLI and OpenCode are not on
+this machine; `rust-anything setup --agent <claude|cursor|gemini|opencode>` adds one, and
+`rust-anything setup --remove` takes the entries out again. Before editing it saved
+`~/.codex/config.toml.rust-anything.bak`; the only change to `config.toml` is the four-line
+`[mcp_servers.rust-anything]` block (`command` = the exe, `args = ["mcp"]`). Nothing was added to
+this repo and no app code was touched. Restart the agent for the MCP server to load. It is
+reference tooling for future porting jobs only — Takeflow is already pure Rust, so it is never a
+Takeflow integration.
+
+**REA is still not installed**: no `rea` on PATH, no npm global package, no `~/.rea`. It is MIT
+and local-first; installing it changes the agent's MCP setup, so ask before wiring it in.
 
 ## Where it stands
 
@@ -232,10 +246,13 @@ per-folder scopes are local and not pushed.
 `origin` is at `54d1ffe` (a docs commit already part of this history). The
 portable zip in `packaging/windows/`, rebuilt on 2026-11-24 from `3f23d83`,
 carries the GL switch and the visual fixes but none of the newer work.
-Backlog order, now that scan performance, removals in the watch, session titles,
-`{title}`, multi-step undo, search, keyboard selection in the review and
-per-folder gap and numbering are in: reveal a take in Explorer, copy its path,
-then recent folders.
+A take's row has a right-click menu (added 2026-11-29): **Copy path** puts the
+take's full path on the clipboard, and **Reveal in Explorer** opens its folder
+with the file selected (`state::reveal_in_explorer`, `explorer /select,` on
+Windows, `open -R` on macOS, the containing folder on Linux; the row action is
+applied after the list is drawn so the draw still borrows `library`
+immutably). Nothing about the take changes. Backlog order from here: recent
+folders, then the rest of `ROADMAP.md`'s "Later, if it earns its place".
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,

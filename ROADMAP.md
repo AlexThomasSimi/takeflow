@@ -40,6 +40,8 @@ useful, and anything here can be dropped if it makes the safe path less safe.
   collision is one click in the review.
 * Settings survive a bad `config.json`: an unreadable file is reported and never
   overwritten, and missing fields fall back instead of losing the folder.
+* Right-click a take to copy its full path, or open its folder in Explorer with
+  the file selected.
 * Windows portable build, release and test builds.
 
 ## Next

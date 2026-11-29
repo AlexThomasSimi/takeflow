@@ -326,7 +326,7 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
     }
 
     let plan: HashMap<&str, &PlanEntry> = library.plan.as_ref().map(entries_by_path).unwrap_or_default();
-    let mut actions: Vec<(String, bool)> = Vec::new();
+    let mut actions: Vec<RowAction> = Vec::new();
     let query = Query::new(&library.search);
 
     // A query that leaves nothing says so, and offers the way back, rather than
@@ -404,11 +404,24 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
         }
     }
 
-    for (path, selected) in actions {
-        if selected {
-            library.selected.insert(path);
-        } else {
-            library.selected.remove(&path);
+    for action in actions {
+        match action {
+            RowAction::Toggle(path, selected) => {
+                if selected {
+                    library.selected.insert(path);
+                } else {
+                    library.selected.remove(&path);
+                }
+            }
+            RowAction::CopyPath(path) => {
+                ui.ctx().copy_text(path);
+                library.notice("Path copied to the clipboard.", false);
+            }
+            RowAction::Reveal(path) => {
+                if let Err(error) = crate::state::reveal_in_explorer(&path) {
+                    library.notice(format!("Could not open Explorer: {error}"), true);
+                }
+            }
         }
     }
 }
@@ -425,6 +438,17 @@ fn take_summary(recordings: &[&Recording]) -> String {
         if recordings.len() == 1 { "" } else { "s" },
         if duration > 0.0 { format!(" · {}", format::format_clock(Some(duration))) } else { String::new() }
     )
+}
+
+/// What a row asked for, applied after every card has been drawn so the list can
+/// borrow `library` immutably while it draws and still act on a click.
+enum RowAction {
+    /// Toggle the take's checkbox to the given state.
+    Toggle(String, bool),
+    /// Put the take's full path on the clipboard.
+    CopyPath(String),
+    /// Open the take's folder with the file selected.
+    Reveal(String),
 }
 
 /// One card for a group of takes: a recording session, or every take from one
@@ -447,7 +471,7 @@ fn group_card(
     selected: &HashSet<String>,
     plan: &HashMap<&str, &PlanEntry>,
     folder: Option<&str>,
-    actions: &mut Vec<(String, bool)>,
+    actions: &mut Vec<RowAction>,
     motion: &mut Motion,
 ) {
     let (title, range, meta, recordings, key, all_selected) = (&card.title, card.range.clone(), &card.meta, card.recordings, &card.key, card.all_selected);
@@ -463,7 +487,7 @@ fn group_card(
         let box_rect = Rect::from_min_size(pos2(header.left() + 12.0, header.center().y - 7.5), vec2(15.0, 15.0));
         if theme::checkbox_at(ui, box_rect, all_selected, false, key.clone()) {
             for recording in recordings {
-                actions.push((recording.path.clone(), !all_selected));
+                actions.push(RowAction::Toggle(recording.path.clone(), !all_selected));
             }
         }
 
@@ -496,8 +520,21 @@ fn group_card(
             let is_selected = selected.contains(&recording.path);
             let (row, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
             if response.clicked() {
-                actions.push((recording.path.clone(), !is_selected));
+                actions.push(RowAction::Toggle(recording.path.clone(), !is_selected));
             }
+            // Right-click a take for the two things you usually want from the
+            // list: its full path, or the file opened in its folder. Both are
+            // shell hand-offs; nothing about the take changes.
+            response.context_menu(|ui| {
+                if ui.button("Copy path").clicked() {
+                    actions.push(RowAction::CopyPath(recording.path.clone()));
+                    ui.close();
+                }
+                if ui.button("Reveal in Explorer").clicked() {
+                    actions.push(RowAction::Reveal(recording.path.clone()));
+                    ui.close();
+                }
+            });
 
             // A take arrives with a short ripple: every row starts its clock on
             // the same frame and leans in a few milliseconds after the one above
