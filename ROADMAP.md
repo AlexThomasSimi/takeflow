@@ -42,12 +42,13 @@ useful, and anything here can be dropped if it makes the safe path less safe.
   overwritten, and missing fields fall back instead of losing the folder.
 * Right-click a take to copy its full path, or open its folder in Explorer with
   the file selected.
+* Recent folders: the sidebar keeps the last few folders opened, newest first,
+  so switching back does not mean finding one in a picker again.
 * Windows portable build, release and test builds.
 
 ## Next
 
-* Finding a take: search over names, apps and sessions, and keyboard selection
-  in the review, so a large folder does not need the mouse.
+* Nothing is committed to yet; the items below wait for a reason to exist.
 
 ## Later, if it earns its place
 

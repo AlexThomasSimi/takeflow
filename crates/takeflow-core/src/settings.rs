@@ -49,6 +49,41 @@ pub fn config_path() -> PathBuf {
     config_dir().join("config.json")
 }
 
+/// How many folders the quick-switch list keeps: enough for a few projects,
+/// short enough to read at a glance.
+pub const RECENT_LIMIT: usize = 6;
+
+/// The recent folders as they should be stored: trimmed, newest first, one
+/// entry per folder (a trailing separator or, on Windows, a different case does
+/// not make a second entry), and never more than `RECENT_LIMIT` of them.
+pub fn sanitize_recent(folders: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut recent: Vec<String> = Vec::new();
+    for folder in folders {
+        let trimmed = folder.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let key = folder_key(trimmed);
+        if recent.iter().any(|kept| folder_key(kept) == key) {
+            continue;
+        }
+        recent.push(trimmed.to_string());
+        if recent.len() == RECENT_LIMIT {
+            break;
+        }
+    }
+    recent
+}
+
+/// The recent list with `folder` moved to the front. Pure, so the window and the
+/// settings file go through the same rule and both have a test.
+pub fn remember_folder(folders: &[String], folder: &str) -> Vec<String> {
+    let mut next = Vec::with_capacity(folders.len() + 1);
+    next.push(folder.to_string());
+    next.extend(folders.iter().cloned());
+    sanitize_recent(next)
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SettingsPatch {
@@ -58,11 +93,22 @@ pub struct SettingsPatch {
     pub numbering: Option<NumberingScope>,
     pub ffprobe_path: Option<String>,
     pub reduce_motion: Option<bool>,
+    pub recent_folders: Option<Vec<String>>,
 }
 
 pub fn normalize(mut settings: Settings) -> Settings {
     if settings.folder.as_ref().map(|folder| folder.trim().is_empty()).unwrap_or(false) {
         settings.folder = None;
+    }
+    // The recent list is sanitized on the way in, so a hand-edited file cannot
+    // keep a duplicate, a blank entry or an unbounded list. A settings file
+    // written before the list existed opens its folder into it.
+    let recent = std::mem::take(&mut settings.recent_folders);
+    settings.recent_folders = sanitize_recent(recent);
+    if settings.recent_folders.is_empty() {
+        if let Some(folder) = settings.folder.clone() {
+            settings.recent_folders = vec![folder];
+        }
     }
     if !is_gap_minutes(settings.gap_minutes) {
         settings.gap_minutes = 15;
@@ -219,7 +265,13 @@ pub fn save_preset(folder: &str, template: Option<&str>) -> Result<Settings, Str
 
 pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {
     if let Some(folder) = patch.folder {
-        settings.folder = if folder.trim().is_empty() { None } else { Some(folder) };
+        let folder = if folder.trim().is_empty() { None } else { Some(folder) };
+        // Setting the folder is opening it, so the recent list follows from the
+        // patch too, not only from the window's picker.
+        if let Some(named) = folder.as_deref() {
+            settings.recent_folders = remember_folder(&settings.recent_folders, named);
+        }
+        settings.folder = folder;
     }
     if let Some(gap) = patch.gap_minutes {
         if is_gap_minutes(gap) {
@@ -239,6 +291,9 @@ pub fn apply_patch(mut settings: Settings, patch: SettingsPatch) -> Settings {
     }
     if let Some(reduce) = patch.reduce_motion {
         settings.reduce_motion = reduce;
+    }
+    if let Some(recent) = patch.recent_folders {
+        settings.recent_folders = sanitize_recent(recent);
     }
     normalize(settings)
 }
@@ -337,5 +392,45 @@ mod tests {
         } else {
             assert_eq!(shown, "F:/takeflow-target/app-check/config.json");
         }
+    }
+
+    #[test]
+    fn opening_a_folder_moves_it_to_the_front_without_duplicating_it() {
+        let mut recent = Vec::new();
+        for name in ["a", "b", "c"] {
+            recent = remember_folder(&recent, &format!("C:/clips/{name}"));
+        }
+        assert_eq!(recent, vec!["C:/clips/c".to_string(), "C:/clips/b".to_string(), "C:/clips/a".to_string()]);
+
+        let again = remember_folder(&recent, "C:/clips/a");
+        assert_eq!(again, vec!["C:/clips/a".to_string(), "C:/clips/c".to_string(), "C:/clips/b".to_string()]);
+        assert_eq!(again.len(), 3, "an old folder moves, it is not added twice");
+    }
+
+    #[test]
+    fn the_recent_list_is_capped_and_ignores_blank_paths() {
+        let mut recent = Vec::new();
+        for index in 0..(RECENT_LIMIT + 4) {
+            recent = remember_folder(&recent, &format!("C:/clips/{index}"));
+        }
+        assert_eq!(recent.len(), RECENT_LIMIT);
+        assert_eq!(recent[0], format!("C:/clips/{}", RECENT_LIMIT + 3), "newest first");
+        assert!(remember_folder(&[], "   ").is_empty(), "a blank path is not a folder");
+    }
+
+    #[test]
+    fn a_trailing_separator_does_not_make_a_second_recent_entry() {
+        let once = remember_folder(&[], "F:/Clips/Takes/");
+        let twice = remember_folder(&once, "F:/Clips/Takes");
+        assert_eq!(twice.len(), 1);
+        assert_eq!(twice[0], "F:/Clips/Takes");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_treats_two_cases_as_the_same_folder() {
+        let once = remember_folder(&[], "F:/Clips/Takes");
+        let twice = remember_folder(&once, "f:/clips/takes");
+        assert_eq!(twice.len(), 1);
     }
 }

@@ -9,6 +9,7 @@ use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, FontId, Layou
 use takeflow_core::{NumberingScope, GAP_CHOICES, GAP_NONE};
 
 use crate::format;
+use crate::motion;
 use crate::state::{Library, LibraryView};
 use crate::theme;
 
@@ -90,6 +91,26 @@ fn folder_card(ui: &mut Ui, library: &mut Library) {
             };
             ui.label(RichText::new(meta).size(10.5).color(theme::FAINT));
         });
+
+        // Recent folders, newest first. The open one is left out because the
+        // block above already is it; a click switches back without a picker.
+        let recents: Vec<String> = library
+            .settings
+            .recent_folders
+            .iter()
+            .filter(|path| library.folder.as_deref().is_none_or(|open| takeflow_core::folder_key(open) != takeflow_core::folder_key(path.as_str())))
+            .cloned()
+            .collect();
+        if !recents.is_empty() {
+            ui.add_space(10.0);
+            theme::panel_label(ui, "RECENT");
+            ui.add_space(6.0);
+            for path in recents.iter().take(takeflow_core::RECENT_LIMIT) {
+                if recent_row(ui, path) {
+                    library.set_folder(path.clone());
+                }
+            }
+        }
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);
@@ -401,6 +422,23 @@ fn footer(ui: &mut Ui, backdrop: &str) {
 /// `.template-input`, with the same dark field and accent focus ring.
 fn template_input(ui: &mut Ui, value: &mut String) -> egui::Response {
     theme::input(ui, value)
+}
+
+/// One recent folder: its own name, with the full path on hover so two folders
+/// that end in the same name are still tellable apart.
+fn recent_row(ui: &mut Ui, path: &str) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click());
+    let response = response.on_hover_text(format::native_path(path));
+    let hover = motion::on(ui, response.id, response.hovered(), motion::MICRO);
+    let painter = ui.painter();
+    if hover > 0.01 {
+        painter.rect_filled(motion::pop(rect, hover * 0.5), CornerRadius::same(8), Color32::from_white_alpha((14.0 * hover) as u8));
+    }
+    let label = format::folder_label(path);
+    let galley = theme::single_line(painter, &label, FontId::proportional(11.5), theme::INK, width - 12.0);
+    painter.galley(pos2(rect.left() + 6.0, rect.center().y - galley.size().y / 2.0), galley, theme::INK);
+    response.clicked()
 }
 
 fn pick_folder() -> Option<String> {

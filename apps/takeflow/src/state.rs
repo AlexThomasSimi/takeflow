@@ -596,6 +596,8 @@ impl Library {
     }
 
     pub fn set_folder(&mut self, path: String) {
+        // Setting the folder is opening it, so core records it in the recent
+        // list as part of the same patch; the window only says which folder.
         self.persist(SettingsPatch { folder: Some(path.clone()), ..Default::default() });
         self.folder = Some(path.clone());
         // The open folder decides which scope is in effect: its own names, gap

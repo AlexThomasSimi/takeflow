@@ -151,6 +151,10 @@ pub struct Settings {
     /// and because a settings file written before the switch existed must keep
     /// the transitions it already had.
     pub reduce_motion: bool,
+    /// Folders opened lately, newest first, so the sidebar can offer a quick
+    /// switch back. De-duplicated and capped by `settings::RECENT_LIMIT`.
+    #[serde(default)]
+    pub recent_folders: Vec<String>,
     /// Per-folder templates, keyed by `folder_key`. Empty means every folder
     /// uses `name_template`, which is also what a settings file written before
     /// presets existed loads as.
@@ -167,6 +171,7 @@ impl Default for Settings {
             numbering: NumberingScope::Global,
             ffprobe_path: None,
             reduce_motion: false,
+            recent_folders: Vec::new(),
             presets: BTreeMap::new(),
         }
     }

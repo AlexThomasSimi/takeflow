@@ -14,6 +14,7 @@ fn custom() -> Settings {
         numbering: NumberingScope::Session,
         ffprobe_path: Some("C:\\ffmpeg\\bin\\ffprobe.exe".to_string()),
         reduce_motion: false,
+        recent_folders: vec!["C:\\recordings".to_string()],
         presets: Default::default(),
     }
 }
@@ -27,6 +28,7 @@ fn missing_fields_fall_back_to_defaults() {
         numbering: NumberingScope::Global,
         ffprobe_path: Some(String::new()),
         reduce_motion: false,
+        recent_folders: Default::default(),
         presets: Default::default(),
     });
     assert_eq!(settings.folder, None);

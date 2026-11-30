@@ -35,8 +35,8 @@ pub use search::Query;
 pub use sessions::{group_into_sessions, sort_recordings, SESSION_GROUPING};
 pub use settings::{
     apply_patch, apply_patch_in_scope, config_dir, config_path, effective_gap, effective_numbering, effective_template, folder_key, load_checked_from,
-    load_from, load_settings, load_settings_checked, preset_for, preset_sets_more_than_names, save_gap, save_numbering, save_preset, save_settings,
-    save_settings_in_scope, save_to, with_gap, with_numbering, with_preset, LoadedSettings, SettingsPatch,
+    load_from, load_settings, load_settings_checked, preset_for, preset_sets_more_than_names, remember_folder, save_gap, save_numbering, save_preset,
+    save_settings, save_settings_in_scope, save_to, with_gap, with_numbering, with_preset, LoadedSettings, SettingsPatch, RECENT_LIMIT,
 };
 pub use undo::{
     clear_undo_at, history_path, load_history_from, load_undo_from, save_history_to, undo_from, undo_last_rename, RenameHistory, UndoRecord, HISTORY_FILE,

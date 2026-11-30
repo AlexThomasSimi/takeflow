@@ -251,8 +251,15 @@ take's full path on the clipboard, and **Reveal in Explorer** opens its folder
 with the file selected (`state::reveal_in_explorer`, `explorer /select,` on
 Windows, `open -R` on macOS, the containing folder on Linux; the row action is
 applied after the list is drawn so the draw still borrows `library`
-immutably). Nothing about the take changes. Backlog order from here: recent
-folders, then the rest of `ROADMAP.md`'s "Later, if it earns its place".
+immutably). Nothing about the take changes. The recent-folder list is in too
+(added 2026-11-29): `settings::remember_folder` / `sanitize_recent` move a folder
+to the front, de-duplicate it (a trailing separator, or a different case on
+Windows, is not a second entry) and cap the list at `RECENT_LIMIT` (6); the
+sidebar draws them under the folder block, leaving out the open one, and a click
+calls `set_folder`. `apply_patch` records a folder from any patch, so the MCP
+`set_settings` path keeps the same list, and a settings file written before the
+list existed seeds it from the folder it opens. Backlog order from here: the
+rest of `ROADMAP.md`'s "Later, if it earns its place".
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,
