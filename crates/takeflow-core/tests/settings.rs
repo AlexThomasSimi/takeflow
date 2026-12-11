@@ -8,13 +8,13 @@ use takeflow_core::{NumberingScope, Settings, GAP_NONE};
 
 fn custom() -> Settings {
     Settings {
-        folder: Some("C:\\recordings".to_string()),
+        folder: Some("C:/recordings".to_string()),
         gap_minutes: 30,
         name_template: "{session}.{n} - {fps}fps".to_string(),
         numbering: NumberingScope::Session,
-        ffprobe_path: Some("C:\\ffmpeg\\bin\\ffprobe.exe".to_string()),
+        ffprobe_path: Some("C:/ffmpeg/bin/ffprobe.exe".to_string()),
         reduce_motion: false,
-        recent_folders: vec!["C:\\recordings".to_string()],
+        recent_folders: vec!["C:/recordings".to_string()],
         presets: Default::default(),
     }
 }
@@ -49,7 +49,7 @@ fn a_program_that_is_not_ffprobe_is_never_stored_or_run() {
 #[test]
 fn a_partial_patch_keeps_the_other_settings() {
     let patched = apply_patch(custom(), SettingsPatch { name_template: Some("{n} - {resolution}".to_string()), ..Default::default() });
-    assert_eq!(patched.folder.as_deref(), Some("C:\\recordings"));
+    assert_eq!(patched.folder.as_deref(), Some("C:/recordings"));
     assert_eq!(patched.gap_minutes, 30);
     assert_eq!(patched.numbering, NumberingScope::Session);
     assert_eq!(patched.name_template, "{n} - {resolution}");
@@ -249,15 +249,16 @@ fn a_preset_from_before_folder_gaps_still_loads() {
     let path = temp.path().join("config.json");
     fs::write(
         &path,
-        r#"{"folder":null,"gapMinutes":30,"nameTemplate":"{n}","numbering":"session","ffprobePath":null,"presets":{"c:\\recordings":{"nameTemplate":"{date} - {n}"}}}"#,
+        &r#"{"folder":null,"gapMinutes":30,"nameTemplate":"{n}","numbering":"session","ffprobePath":null,"presets":{"KEY":{"nameTemplate":"{date} - {n}"}}}"#
+            .replace("KEY", &folder_key("C:/recordings")),
     )
     .expect("write");
 
     let loaded = load_from(&path).expect("load");
 
-    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{date} - {n}");
-    assert_eq!(effective_gap(&loaded, Some("C:\\recordings")), 30, "an older preset follows the global gap");
-    assert_eq!(effective_numbering(&loaded, Some("C:\\recordings")), NumberingScope::Session);
+    assert_eq!(effective_template(&loaded, Some("C:/recordings")), "{date} - {n}");
+    assert_eq!(effective_gap(&loaded, Some("C:/recordings")), 30, "an older preset follows the global gap");
+    assert_eq!(effective_numbering(&loaded, Some("C:/recordings")), NumberingScope::Session);
 }
 
 #[test]
@@ -266,14 +267,15 @@ fn a_stored_gap_the_app_does_not_offer_falls_back_without_losing_the_names() {
     let path = temp.path().join("config.json");
     fs::write(
         &path,
-        r#"{"folder":null,"gapMinutes":30,"nameTemplate":"{n}","numbering":"global","ffprobePath":null,"presets":{"c:\\recordings":{"nameTemplate":"{date} - {n}","gapMinutes":7}}}"#,
+        &r#"{"folder":null,"gapMinutes":30,"nameTemplate":"{n}","numbering":"global","ffprobePath":null,"presets":{"KEY":{"nameTemplate":"{date} - {n}","gapMinutes":7}}}"#
+            .replace("KEY", &folder_key("C:/recordings")),
     )
     .expect("write");
 
     let loaded = load_from(&path).expect("load");
 
-    assert_eq!(effective_gap(&loaded, Some("C:\\recordings")), 30, "the bad field falls back on its own");
-    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{date} - {n}", "the folder keeps the names it saved");
+    assert_eq!(effective_gap(&loaded, Some("C:/recordings")), 30, "the bad field falls back on its own");
+    assert_eq!(effective_template(&loaded, Some("C:/recordings")), "{date} - {n}", "the folder keeps the names it saved");
 }
 
 #[test]
@@ -372,14 +374,15 @@ fn a_stored_preset_that_cannot_number_takes_is_dropped_on_load() {
     let path = temp.path().join("config.json");
     std::fs::write(
         &path,
-        r#"{"folder":null,"gapMinutes":15,"nameTemplate":"{n}","numbering":"global","ffprobePath":null,"presets":{"c:\\recordings":{"nameTemplate":"no token"}}}"#,
+        &r#"{"folder":null,"gapMinutes":15,"nameTemplate":"{n}","numbering":"global","ffprobePath":null,"presets":{"KEY":{"nameTemplate":"no token"}}}"#
+            .replace("KEY", &folder_key("C:/recordings")),
     )
     .expect("write");
 
     let loaded = load_from(&path).expect("load");
 
     assert!(loaded.presets.is_empty());
-    assert_eq!(effective_template(&loaded, Some("C:\\recordings")), "{n}");
+    assert_eq!(effective_template(&loaded, Some("C:/recordings")), "{n}");
 }
 
 #[test]
