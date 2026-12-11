@@ -18,7 +18,7 @@ fn recording(name: &str, offset_minutes: i64, info: Option<MediaInfo>) -> Record
         None => String::new(),
     };
     Recording {
-        path: format!("C:\\rec\\{}", name),
+        path: format!("C:/rec/{}", name),
         file_name: name.to_string(),
         ext,
         size_bytes: 2048,
@@ -37,7 +37,7 @@ fn plain(name: &str, offset: i64) -> Recording {
 
 fn nested(name: &str, folder: &str, offset: i64) -> Recording {
     let mut take = plain(name, offset);
-    take.path = format!("C:\\rec\\{folder}\\{name}");
+    take.path = format!("C:/rec/{folder}/{name}");
     take
 }
 
@@ -151,7 +151,7 @@ fn session_numbering_restarts_in_each_session() {
 #[test]
 fn an_existing_target_name_is_flagged() {
     let recordings = vec![plain("raw.mp4", 0)];
-    let existing = names_in("C:\\rec", &["1 - 60fps.mp4"]);
+    let existing = names_in("C:/rec", &["1 - 60fps.mp4"]);
     let plan = build_plan(
         &recordings,
         &PreviewOptions { template: "{n} - {fps}fps", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None, existing_names: &existing },
@@ -164,7 +164,7 @@ fn an_existing_target_name_is_flagged() {
 fn a_name_taken_above_the_take_is_not_its_conflict() {
     let take = nested("b.mp4", "Sessions", 1);
     // "2 - 60fps.mp4" exists in the scanned root, but the take is in Sessions.
-    let existing = names_in("C:\\rec", &["2 - 60fps.mp4"]);
+    let existing = names_in("C:/rec", &["2 - 60fps.mp4"]);
     let plan = build_plan(
         &[plain("a.mp4", 0), take],
         &PreviewOptions { template: "{n} - {fps}fps", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None, existing_names: &existing },
@@ -176,7 +176,7 @@ fn a_name_taken_above_the_take_is_not_its_conflict() {
 
 #[test]
 fn a_name_taken_in_the_takes_own_folder_is_a_conflict() {
-    let existing = names_in("C:\\rec\\Sessions", &["2 - 60fps.mp4"]);
+    let existing = names_in("C:/rec/Sessions", &["2 - 60fps.mp4"]);
     let plan = build_plan(
         &[plain("a.mp4", 0), nested("b.mp4", "Sessions", 1)],
         &PreviewOptions { template: "{n} - {fps}fps", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None, existing_names: &existing },
@@ -189,7 +189,7 @@ fn a_name_taken_in_the_takes_own_folder_is_a_conflict() {
 #[test]
 fn existing_names_match_case_insensitively() {
     let recordings = vec![plain("raw.mp4", 0)];
-    let existing = names_in("C:\\rec", &["1 - 60FPS.mp4"]);
+    let existing = names_in("C:/rec", &["1 - 60FPS.mp4"]);
     let plan = build_plan(
         &recordings,
         &PreviewOptions { template: "{n} - {fps}fps", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None, existing_names: &existing },
@@ -208,7 +208,7 @@ fn two_planned_files_cannot_share_a_target_name() {
 #[test]
 fn a_file_that_already_has_its_target_name_is_unchanged() {
     let recordings = vec![plain("1 - 60fps.mp4", 0)];
-    let existing = names_in("C:\\rec", &["1 - 60fps.mp4"]);
+    let existing = names_in("C:/rec", &["1 - 60fps.mp4"]);
     let plan = build_plan(
         &recordings,
         &PreviewOptions { template: "{n} - {fps}fps", numbering: NumberingScope::Global, gap_minutes: 15, only_paths: None, existing_names: &existing },
