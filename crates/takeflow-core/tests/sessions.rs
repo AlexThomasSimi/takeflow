@@ -1,4 +1,4 @@
-use takeflow_core::{group_into_sessions, sort_recordings, Recording};
+use takeflow_core::{capture_time_ms, group_into_sessions, sort_recordings, MediaInfo, Recording, GAP_NONE};
 
 const BASE: i64 = 1_763_137_200_000;
 const MINUTE: i64 = 60_000;
@@ -15,6 +15,7 @@ fn recording(name: &str, offset_minutes: f64) -> Recording {
         media: None,
         probe_error: None,
         app: None,
+        title: None,
     }
 }
 
@@ -33,6 +34,18 @@ fn a_single_recording_forms_one_session() {
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].index, 0);
     assert_eq!(names(&sessions[0]), vec!["a.mp4"]);
+}
+
+#[test]
+fn no_gap_gives_every_take_a_session_of_its_own() {
+    // Two takes captured at the same instant still split, because "None" means the
+    // list is not grouped at all rather than grouped by a very small gap.
+    let sessions = group_into_sessions(&[recording("a.mp4", 0.0), recording("b.mp4", 0.1), recording("c.mp4", 0.1)], GAP_NONE);
+
+    assert_eq!(sessions.len(), 3);
+    assert_eq!(names(&sessions[0]), vec!["a.mp4"]);
+    assert_eq!(names(&sessions[2]), vec!["c.mp4"]);
+    assert!(sessions.iter().all(|session| session.recordings.len() == 1));
 }
 
 #[test]
@@ -107,4 +120,71 @@ fn sessions_contain_every_recording_exactly_once() {
     let sessions = group_into_sessions(&input, 15);
     let collected: usize = sessions.iter().map(|session| session.recordings.len()).sum();
     assert_eq!(collected, input.len());
+}
+
+#[test]
+fn copying_a_folder_does_not_reorder_its_takes() {
+    // Three takes twenty minutes apart, copied an hour later: every file gets one
+    // copy-time creation stamp, and only the surviving modification time says
+    // when it was actually recorded.
+    const COPY_TIME: i64 = BASE + 600 * MINUTE;
+    let takes = [("a.mp4", 2.0), ("b.mp4", 22.0), ("c.mp4", 42.0)];
+    let recordings: Vec<Recording> = takes
+        .iter()
+        .map(|(name, end)| {
+            let end_ms = BASE + (*end * MINUTE as f64).round() as i64;
+            Recording { created_at_ms: capture_time_ms(COPY_TIME, end_ms), modified_at_ms: end_ms, ..recording(name, 0.0) }
+        })
+        .collect();
+
+    let sessions = group_into_sessions(&recordings, 15);
+    assert_eq!(sessions.len(), 3);
+    let order: Vec<String> = sessions.iter().flat_map(names).collect();
+    assert_eq!(order, vec!["a.mp4", "b.mp4", "c.mp4"]);
+
+    // The same files ordered by the copy stamp alone would collapse into one
+    // session sorted by name, which is the bug this guards.
+    let by_copy_time: Vec<Recording> = takes.iter().map(|(name, _)| Recording { created_at_ms: COPY_TIME, ..recording(name, 0.0) }).collect();
+    assert_eq!(group_into_sessions(&by_copy_time, 15).len(), 1);
+}
+
+#[test]
+fn a_session_takes_the_first_title_its_takes_carry() {
+    let first = recording("a.mp4", 0.0);
+    let mut second = recording("b.mp4", 1.0);
+    second.title = Some("  Ranked grind  ".to_string());
+    let mut later = recording("c.mp4", 40.0);
+    later.title = Some("Practice".to_string());
+
+    let sessions = group_into_sessions(&[first, second, later], 15);
+
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].title.as_deref(), Some("Ranked grind"), "whitespace is trimmed");
+    assert_eq!(sessions[1].title.as_deref(), Some("Practice"), "each session has its own title");
+}
+
+#[test]
+fn a_sessions_title_can_come_from_the_container() {
+    let mut take = recording("a.mp4", 0.0);
+    take.media = Some(MediaInfo { title: Some("Nightfall run".to_string()), ..MediaInfo::default() });
+
+    assert_eq!(group_into_sessions(&[take], 15)[0].title.as_deref(), Some("Nightfall run"));
+}
+
+#[test]
+fn a_title_written_beside_a_take_wins_over_the_containers() {
+    let mut take = recording("a.mp4", 0.0);
+    take.media = Some(MediaInfo { title: Some("Window: something".to_string()), ..MediaInfo::default() });
+    take.title = Some("Ranked grind".to_string());
+
+    assert_eq!(group_into_sessions(&[take], 15)[0].title.as_deref(), Some("Ranked grind"));
+}
+
+#[test]
+fn a_blank_title_leaves_the_session_unnamed() {
+    let mut take = recording("a.mp4", 0.0);
+    take.title = Some("   ".to_string());
+    take.media = Some(MediaInfo { title: Some(String::new()), ..MediaInfo::default() });
+
+    assert_eq!(group_into_sessions(&[take], 15)[0].title, None, "an empty title is no title");
 }

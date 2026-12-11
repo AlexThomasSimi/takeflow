@@ -5,8 +5,9 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use takeflow_core::naming::{format_duration, format_fps};
 use takeflow_core::{
-    config_path, effective_template, group_into_sessions, load_settings, preset_for, preview_plan, probe_status, read_library, rename_with_plan, save_settings,
-    NumberingScope, PlanOptions, ProbeStatus, Recording, SettingsPatch, GAP_CHOICES,
+    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, history_path, is_ffprobe_executable,
+    is_gap_minutes, load_history_from, load_settings, preset_for, preview_plan, probe_status, read_library, rename_with_plan, save_history_to,
+    save_settings_in_scope, undo_last_rename, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus, Recording, SettingsPatch, SESSION_GROUPING,
 };
 
 // The version an agent sees in the handshake has to be the build it is actually
@@ -54,6 +55,8 @@ fn settings_patch(args: &Value) -> SettingsPatch {
             _ => None,
         }),
         ffprobe_path: args.get("ffprobePath").and_then(Value::as_str).map(str::to_string),
+        // Motion is the window's own preference; the server never sets it.
+        ..Default::default()
     }
 }
 
@@ -131,23 +134,27 @@ fn selected_recordings(cache: &Cache, files: &Option<Vec<String>>) -> Result<Vec
 fn tool_get_settings() -> Value {
     let settings = load_settings();
     let probe: ProbeStatus = probe_status(settings.ffprobe_path.as_deref());
-    // The folder's preset decides the template, exactly like the window.
+    // The folder's preset decides the template, gap and numbering, exactly like
+    // the window, so an agent's plan matches what the dialog would show.
     let folder = settings.folder.clone();
     let template = effective_template(&settings, folder.as_deref()).to_string();
-    let scope = match (&folder, folder.as_deref().and_then(|folder| preset_for(&settings, folder))) {
+    let gap = effective_gap(&settings, folder.as_deref());
+    let numbering = effective_numbering(&settings, folder.as_deref());
+    let names = folder.as_deref().and_then(|folder| preset_for(&settings, folder)).and_then(|preset| preset.name_template.as_deref());
+    let scope = match (&folder, names) {
         (_, Some(_)) => "folder preset",
-        (Some(_), None) => "global (no preset for this folder)",
+        (Some(_), None) => "global (no names saved for this folder)",
         (None, None) => "global",
     };
     text_result(format!(
         "version: {}\nfolder: {}\ngapMinutes: {}\nnameTemplate: {}\nglobalTemplate: {}\ntemplateScope: {}\nnumbering: {}\nffprobe: {}\nconfig: {}",
         SERVER_VERSION,
         folder.unwrap_or_else(|| "(not set)".to_string()),
-        settings.gap_minutes,
+        gap,
         template,
         settings.name_template,
         scope,
-        match settings.numbering {
+        match numbering {
             NumberingScope::Global => "global",
             NumberingScope::Session => "session",
         },
@@ -160,33 +167,54 @@ fn tool_get_settings() -> Value {
 }
 
 fn tool_set_settings(args: &Value) -> Value {
+    // The ffprobe path decides which program a scan runs, so it is both checked and
+    // confirmed, unlike a template or a gap.
+    if let Some(path) = args.get("ffprobePath").and_then(Value::as_str) {
+        if !is_ffprobe_executable(Path::new(path)) {
+            return tool_error("ffprobePath must point at an ffprobe executable (ffprobe or ffprobe.exe).");
+        }
+        if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+            return tool_error("Changing ffprobePath makes every scan run that program. Ask the user first, then pass confirm: true.");
+        }
+    }
     if let Some(template) = args.get("nameTemplate").and_then(Value::as_str) {
         if !template.contains("{n}") {
             return tool_error("nameTemplate must contain {n} so every take stays unique.");
         }
     }
     if let Some(gap) = args.get("gapMinutes").and_then(Value::as_u64) {
-        if !GAP_CHOICES.contains(&(gap as u32)) {
-            return tool_error(format!("gapMinutes must be one of {}.", GAP_CHOICES.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(", ")));
+        if gap > u64::from(u32::MAX) || !is_gap_minutes(gap as u32) {
+            return tool_error(format!("gapMinutes must be one of {}.", gap_choices_phrase()));
         }
     }
 
-    match save_settings(settings_patch(args)) {
+    // A folder named in the call owns the gap and numbering it sets, exactly as
+    // if the chips were clicked with that folder open. The template stays global,
+    // which is where the MCP server has always put it.
+    let scope = args.get("folder").and_then(Value::as_str).map(str::to_string).filter(|folder| !folder.trim().is_empty());
+    match save_settings_in_scope(settings_patch(args), scope.as_deref()) {
         Ok(settings) => {
             if let Ok(mut cache) = CACHE.lock() {
                 *cache = None;
             }
             let in_effect = effective_template(&settings, settings.folder.as_deref()).to_string();
+            let gap = effective_gap(&settings, settings.folder.as_deref());
+            let numbering = effective_numbering(&settings, settings.folder.as_deref());
+            let saved_for = match scope.as_deref() {
+                Some(folder) => format!(" (gap and numbering saved for {folder})"),
+                None => String::new(),
+            };
             text_result(format!(
-                "Saved. folder={} gapMinutes={} globalTemplate={} inEffect={} numbering={}",
-                settings.folder.unwrap_or_else(|| "(not set)".to_string()),
-                settings.gap_minutes,
+                "Saved. folder={} gapMinutes={} globalTemplate={} inEffect={} numbering={}{}",
+                settings.folder.clone().unwrap_or_else(|| "(not set)".to_string()),
+                gap,
                 settings.name_template,
                 in_effect,
-                match settings.numbering {
+                match numbering {
                     NumberingScope::Global => "global",
                     NumberingScope::Session => "session",
-                }
+                },
+                saved_for
             ))
         }
         Err(error) => tool_error(error),
@@ -199,9 +227,9 @@ fn tool_scan(args: &Value) -> Value {
         Ok(folder) => folder,
         Err(error) => return tool_error(error),
     };
-    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
-    if !GAP_CHOICES.contains(&gap) {
-        return tool_error(format!("gapMinutes must be one of {}.", GAP_CHOICES.iter().map(|value| value.to_string()).collect::<Vec<_>>().join(", ")));
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or_else(|| effective_gap(&settings, folder.to_str()));
+    if !is_gap_minutes(gap) {
+        return tool_error(format!("gapMinutes must be one of {}.", gap_choices_phrase()));
     }
 
     let result = match read_library(&folder, settings.ffprobe_path.as_deref(), true, &|_| {}) {
@@ -233,8 +261,12 @@ fn tool_scan(args: &Value) -> Value {
     for session in &sessions {
         let start = chrono::DateTime::from_timestamp_millis(session.start_ms).map(|value| value.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
         let end = chrono::DateTime::from_timestamp_millis(session.end_ms).map(|value| value.format("%H:%M:%S").to_string()).unwrap_or_default();
+        let name = match &session.title {
+            Some(title) => format!("Session {} · {title}", session.index + 1),
+            None => format!("Session {}", session.index + 1),
+        };
         lines.push(String::new());
-        lines.push(format!("Session {} | {} -> {} UTC | {} takes", session.index + 1, start, end, session.recordings.len()));
+        lines.push(format!("{name} | {} -> {} UTC | {} takes", start, end, session.recordings.len()));
         if include_recordings {
             for (index, recording) in session.recordings.iter().enumerate() {
                 lines.push(describe_recording(recording, index + 1));
@@ -265,14 +297,14 @@ fn tool_preview(args: &Value) -> Value {
         Ok(recordings) => recordings,
         Err(error) => return tool_error(error),
     };
-    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or_else(|| effective_gap(&settings, folder.to_str()));
     // An explicit nameTemplate wins; otherwise the folder's preset, then the global one.
     let template = args.get("nameTemplate").and_then(Value::as_str).unwrap_or_else(|| effective_template(&settings, folder.to_str()));
     let numbering = args
         .get("numbering")
         .and_then(Value::as_str)
         .map(|value| if value == "session" { NumberingScope::Session } else { NumberingScope::Global })
-        .unwrap_or(settings.numbering);
+        .unwrap_or_else(|| effective_numbering(&settings, folder.to_str()));
 
     let plan = match preview_plan(&folder, &recordings, &PlanOptions { template, numbering, gap_minutes: gap, only_paths: None }) {
         Ok(plan) => plan,
@@ -317,14 +349,14 @@ fn tool_rename(args: &Value) -> Value {
         Ok(recordings) => recordings,
         Err(error) => return tool_error(error),
     };
-    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or(settings.gap_minutes);
+    let gap = args.get("gapMinutes").and_then(Value::as_u64).map(|value| value as u32).unwrap_or_else(|| effective_gap(&settings, folder.to_str()));
     // The rename has to use the same template the window would for this folder.
     let template = args.get("nameTemplate").and_then(Value::as_str).unwrap_or_else(|| effective_template(&settings, folder.to_str()));
     let numbering = args
         .get("numbering")
         .and_then(Value::as_str)
         .map(|value| if value == "session" { NumberingScope::Session } else { NumberingScope::Global })
-        .unwrap_or(settings.numbering);
+        .unwrap_or_else(|| effective_numbering(&settings, folder.to_str()));
 
     let only_paths: Vec<String> = recordings.iter().map(|recording| recording.path.clone()).collect();
     let outcome = rename_with_plan(&folder, &recordings, &PlanOptions { template, numbering, gap_minutes: gap, only_paths: Some(only_paths) }, true);
@@ -335,6 +367,11 @@ fn tool_rename(args: &Value) -> Value {
                 *cache = None;
             }
             let mut lines: Vec<String> = report.renamed.iter().map(|entry| format!("{} -> {}", entry.from, entry.to)).collect();
+            // Record what moved, so an agent's rename can be walked back with
+            // takeflow_undo exactly as the window's can.
+            if let Err(error) = save_history_to(&history_path(), &folder, &report) {
+                lines.push(format!("WARNING: the rename happened but undo was not recorded: {error}"));
+            }
             for failure in &report.failed {
                 lines.push(format!("FAILED {}: {}", failure.file_name, failure.error));
             }
@@ -353,25 +390,80 @@ fn tool_rename(args: &Value) -> Value {
     }
 }
 
+fn tool_history() -> Value {
+    let history = load_history_from(&history_path());
+    if history.is_empty() {
+        return text_result("No renames have been recorded, so there is nothing to undo.");
+    }
+
+    let mut lines = vec![format!("{} recorded rename(s), newest last:", history.runs.len())];
+    for (index, run) in history.runs.iter().enumerate() {
+        let when = chrono::DateTime::from_timestamp_millis(run.finished_at_ms)
+            .map(|value| value.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        lines.push(format!("{}. {} · {} file(s) · {when}", index + 1, run.folder, run.pairs.len()));
+    }
+    lines.push(String::new());
+    lines.push("The newest run is what takeflow_undo restores.".to_string());
+    text_result(lines.join("\n"))
+}
+
+fn tool_undo(args: &Value) -> Value {
+    if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+        return tool_error("Undoing a rename requires confirm: true after the user agrees.");
+    }
+
+    match undo_last_rename(true) {
+        Ok(report) => {
+            if let Ok(mut cache) = CACHE.lock() {
+                *cache = None;
+            }
+            let mut lines: Vec<String> = report.renamed.iter().map(|pair| format!("{} -> {}", pair.from, pair.to)).collect();
+            for failure in &report.failed {
+                lines.push(format!("FAILED {}: {}", failure.file_name, failure.error));
+            }
+            lines.push(String::new());
+            lines.push(format!("{} restored, {} failed ({} ms).", report.renamed.len(), report.failed.len(), report.duration_ms));
+            text_result(lines.join("\n"))
+        }
+        Err(error) => tool_error(error),
+    }
+}
+
 fn tool_definitions() -> Vec<Value> {
     vec![
         json!({
             "name": "takeflow_get_settings",
             "title": "Get Takeflow settings",
-            "description": "Read the configured OBS recording folder, session gap, name template and ffprobe status.",
+            "description": "Read the configured recording folder, session gap, name template and ffprobe status.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         }),
         json!({
             "name": "takeflow_set_settings",
             "title": "Update Takeflow settings",
-            "description": "Persist the recording folder, session gap (5/10/15/30/45/60/120 minutes), the global name template such as \"{n} - {fps}fps\", or numbering scope. A folder with its own template keeps it.",
+            "description": format!(
+                "Persist the recording folder, session gap ({} minutes), the global name template such as \"{{n}} - {{fps}}fps\", or numbering scope. A gap or numbering saved with a folder goes into that folder's preset, so other folders keep their own; a folder with its own template keeps it.",
+                gap_choices_phrase()
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "folder": { "type": "string", "description": "Absolute path to the OBS recording folder." },
-                    "gapMinutes": { "type": "number", "description": "Session gap in minutes: 5, 10, 15, 30, 45, 60 or 120." },
-                    "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session} {app}" },
-                    "numbering": { "type": "string", "enum": ["global", "session"] }
+                    "folder": { "type": "string", "description": "Absolute path to the recordings folder." },
+                    "gapMinutes": { "type": "number", "description": format!("Session gap in minutes: {}. Saved for `folder` when one is given, otherwise globally.", gap_choices_phrase()) },
+                    "nameTemplate": { "type": "string", "description": "Tokens: {n} {nn} {fps} {duration} {resolution} {codec} {date} {time} {session} {app} {title}" },
+                    "numbering": {
+                        "type": "string",
+                        "enum": ["global", "session"],
+                        "description": "Where the counter runs: across the folder, or restarting per session. Saved like gapMinutes."
+                    },
+                    "ffprobePath": {
+                        "type": "string",
+                        "description": "Absolute path to an ffprobe executable. It must be named ffprobe or ffprobe.exe, and changing it needs confirm: true because every scan runs it."
+                    },
+                    "confirm": {
+                        "type": "boolean",
+                        "description": "Must be true to change ffprobePath: the user agreed that program will be run."
+                    }
                 },
                 "additionalProperties": false
             }
@@ -379,7 +471,11 @@ fn tool_definitions() -> Vec<Value> {
         json!({
             "name": "takeflow_scan",
             "title": "Scan recordings",
-            "description": "List video files (.mp4 .mkv .mov .avi .webm .m4v) in the recording folder, grouped into sessions by date created and the configured time gap, plus the detected game or app of every take. Read-only.",
+            "description": format!(
+                "List video files ({}) in the recording folder and its subfolders, grouped into {}, plus the detected game or app of every take. Read-only.",
+                video_extensions_phrase(),
+                SESSION_GROUPING
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -422,6 +518,25 @@ fn tool_definitions() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": "takeflow_history",
+            "title": "Rename history",
+            "description": "List the renames that can still be undone, newest last, with the folder each ran in. Read-only.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }),
+        json!({
+            "name": "takeflow_undo",
+            "title": "Undo the last rename",
+            "description": "Put back the names the newest recorded rename moved, all or nothing. Refuses if a renamed file is gone or an original name has been taken again. Requires confirm: true and the user's agreement.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "confirm": { "type": "boolean", "const": true, "description": "Must be true: the user agreed to undo that rename." }
+                },
+                "required": ["confirm"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
@@ -438,6 +553,8 @@ fn handle_tool_call(id: Option<Value>, params: &Value) -> Value {
         "takeflow_scan" => tool_scan(args),
         "takeflow_preview_rename" => tool_preview(args),
         "takeflow_rename" => tool_rename(args),
+        "takeflow_history" => tool_history(),
+        "takeflow_undo" => tool_undo(args),
         other => return rpc_error(id, -32602, &format!("Unknown tool: {other}")),
     };
     success(id, result)
@@ -478,7 +595,7 @@ fn main() {
                     "protocolVersion": "2025-06-18",
                     "capabilities": { "tools": {} },
                     "serverInfo": { "name": "takeflow", "version": SERVER_VERSION },
-                    "instructions": "Takeflow organizes OBS recordings. Scanning and renaming never modify video contents. Always preview a rename with takeflow_preview_rename, show the user the resulting names, and only call takeflow_rename with confirm: true after they agree."
+                    "instructions": "Takeflow organizes recordings from any recorder — OBS, ShadowPlay, Medal, Outplayed and others. Scanning and renaming never modify video contents. Always preview a rename with takeflow_preview_rename, show the user the resulting names, and only call takeflow_rename with confirm: true after they agree."
                 }),
             )),
             "notifications/initialized" | "notifications/cancelled" => None,

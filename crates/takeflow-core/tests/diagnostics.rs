@@ -41,7 +41,7 @@ fn the_report_says_which_template_a_rename_would_use() {
     let global = report(&settings, Some("C:/clips"), &probe(Some("ffprobe")));
     assert!(global.contains("template: {date} - {n} (global template)"), "{global}");
 
-    settings.presets.insert("c:/clips".to_string(), NamePreset { name_template: "{session} {n}".to_string() });
+    settings.presets.insert("c:/clips".to_string(), NamePreset { name_template: Some("{session} {n}".to_string()), ..Default::default() });
     settings.numbering = NumberingScope::Session;
     settings.gap_minutes = 30;
     let preset = report(&settings, Some("C:/clips"), &probe(Some("ffprobe")));

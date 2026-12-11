@@ -39,6 +39,37 @@ pub fn apply(frame: &Frame) -> Backdrop {
     imp::apply(frame)
 }
 
+/// Keeps the window's frame in step with the window's state.
+///
+/// On Windows that means two different jobs with two different costs. The caption
+/// style is taken away again as soon as the platform puts it back — winit re-applies
+/// the window style when the window is first shown and whenever it is maximized or
+/// restored, and an undecorated window that regains `WS_CAPTION` paints a second set
+/// of caption buttons under this window's own — so it is checked every frame, which is
+/// one style read. Keeping a maximized window on the monitor's work area needs the
+/// window and monitor rects, so it only runs when the maximized state actually
+/// changes.
+pub struct FrameFit {
+    maximized: Option<bool>,
+}
+
+impl FrameFit {
+    pub fn new() -> Self {
+        Self { maximized: None }
+    }
+
+    /// `maximized` is the viewport's state for this frame; the expensive refit runs
+    /// on the first frame and whenever that state flips.
+    pub fn keep(&mut self, frame: &Frame, maximized: bool) {
+        imp::strip_caption(frame);
+        if self.maximized == Some(maximized) {
+            return;
+        }
+        self.maximized = Some(maximized);
+        imp::fit_maximized(frame, maximized);
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::c_void;
@@ -77,6 +108,48 @@ mod imp {
         fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const c_void, size: u32) -> i32;
     }
 
+    #[repr(C)]
+    #[derive(Default, Clone, Copy)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct MonitorInfo {
+        size: u32,
+        monitor: Rect,
+        work: Rect,
+        flags: u32,
+    }
+
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, index: i32, value: isize) -> isize;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32;
+        fn IsZoomed(hwnd: isize) -> i32;
+        fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
+        fn GetMonitorInfoW(monitor: isize, info: *mut MonitorInfo) -> i32;
+        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn GetClientRect(hwnd: isize, rect: *mut Rect) -> i32;
+    }
+
+    const GWL_STYLE: i32 = -16;
+    /// The caption bar, and with it the buttons Windows paints into it. The
+    /// minimize, maximize and system-menu bits stay: Windows needs them for
+    /// Aero snap and the snap layouts, and they draw nothing without a caption.
+    const WS_CAPTION: isize = 0x00c0_0000;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
     // `SetWindowCompositionAttribute` is undocumented, so no import library exports it
     // by name: it only exists as an export of the already-loaded user32.dll.
     #[link(name = "kernel32")]
@@ -106,6 +179,8 @@ mod imp {
         // SAFETY: `hwnd` comes from the live viewport, and every pointer below points
         // at a stack local that outlives the call.
         unsafe {
+            strip_caption_style(hwnd);
+
             // Without this the client area stays opaque and the backdrop has nowhere
             // to show through.
             let margins = Margins { left: -1, top: -1, right: -1, bottom: -1 };
@@ -122,6 +197,102 @@ mod imp {
 
             accent_policy(hwnd)
         }
+    }
+
+    /// An undecorated window still carries `WS_CAPTION`, so Windows paints its own
+    /// caption bar and buttons into the non-client pass. They land in the extended
+    /// frame under our translucent backdrop, which shows them through as a second,
+    /// fainter set of buttons beside the ones this window draws — and as a white
+    /// titlebar when the window is snapped to an edge.
+    ///
+    /// Only the caption goes: the resize border and the min/max bits stay, which is
+    /// what snapping and the snap layouts require. The client area is unchanged, so
+    /// nothing moves on screen.
+    unsafe fn strip_caption_style(hwnd: isize) {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if style & WS_CAPTION == 0 {
+            return;
+        }
+
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style & !WS_CAPTION);
+
+        // A frame change while the window is maximized makes Windows maximize it
+        // again from the monitor instead of the work area, which leaves an unpainted
+        // strip below the client, over the taskbar. The style alone stops the
+        // caption from being drawn, so a zoomed window is left alone and the frame
+        // is only re-read while the window is in its restored state.
+        if IsZoomed(hwnd) == 0 {
+            SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+    }
+
+    fn hwnd_of(frame: &Frame) -> Option<isize> {
+        let handle = frame.window_handle().ok()?;
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return None;
+        };
+        Some(win32.hwnd.get())
+    }
+
+    pub fn strip_caption(frame: &Frame) {
+        let Some(hwnd) = hwnd_of(frame) else {
+            return;
+        };
+
+        // SAFETY: `hwnd` is the live window's handle; nothing is dereferenced.
+        unsafe { strip_caption_style(hwnd) }
+    }
+
+    pub fn fit_maximized(frame: &Frame, maximized: bool) {
+        if !maximized {
+            return;
+        }
+        let Some(hwnd) = hwnd_of(frame) else {
+            return;
+        };
+
+        // SAFETY: `hwnd` is the live window's handle; nothing is dereferenced.
+        unsafe { pull_onto_work_area(hwnd) }
+    }
+
+    /// Keeps a maximized window on the monitor's work area.
+    ///
+    /// Windows gives a maximized window the size of the whole monitor while its
+    /// client stays the work area, so on a display whose bottom edge has no taskbar
+    /// over it, the remaining strip shows as a band of nothing along the bottom of
+    /// the screen. Moving the frame onto the work area, one border thicker on each
+    /// side, ends the client where the frame ends.
+    unsafe fn pull_onto_work_area(hwnd: isize) {
+        if IsZoomed(hwnd) == 0 {
+            return;
+        }
+
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        if monitor == 0 {
+            return;
+        }
+        let mut info = MonitorInfo { size: size_of::<MonitorInfo>() as u32, monitor: Rect::default(), work: Rect::default(), flags: 0 };
+        if GetMonitorInfoW(monitor, &mut info) == 0 {
+            return;
+        }
+
+        let mut window = Rect::default();
+        let mut client = Rect::default();
+        if GetWindowRect(hwnd, &mut window) == 0 || GetClientRect(hwnd, &mut client) == 0 {
+            return;
+        }
+        // The frame's resize border, taken horizontally where it is never a caption.
+        let border = (window.right - window.left - (client.right - client.left)) / 2;
+        let wanted = Rect { left: info.work.left - border, top: info.work.top - border, right: info.work.right + border, bottom: info.work.bottom + border };
+        let settled = (window.left - wanted.left).abs() <= 1
+            && (window.top - wanted.top).abs() <= 1
+            && (window.right - wanted.right).abs() <= 1
+            && (window.bottom - wanted.bottom).abs() <= 1;
+        if settled {
+            return;
+        }
+
+        SetWindowPos(hwnd, 0, wanted.left, wanted.top, wanted.right - wanted.left, wanted.bottom - wanted.top, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     unsafe fn accent_policy(hwnd: isize) -> Backdrop {
@@ -174,6 +345,10 @@ mod imp {
         // transparent, so the aurora and the cards draw over it unchanged.
         Backdrop::Unavailable("macOS vibrancy not wired yet")
     }
+
+    pub fn strip_caption(_frame: &Frame) {}
+
+    pub fn fit_maximized(_frame: &Frame, _maximized: bool) {}
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -188,6 +363,10 @@ mod imp {
         // is transparent and the aurora carries the look on its own.
         Backdrop::Unavailable("compositor blur not wired yet")
     }
+
+    pub fn strip_caption(_frame: &Frame) {}
+
+    pub fn fit_maximized(_frame: &Frame, _maximized: bool) {}
 }
 
 #[cfg(not(any(windows, unix)))]
@@ -199,4 +378,8 @@ mod imp {
     pub fn apply(_frame: &Frame) -> Backdrop {
         Backdrop::Unavailable("transparent window only on this platform")
     }
+
+    pub fn strip_caption(_frame: &Frame) {}
+
+    pub fn fit_maximized(_frame: &Frame, _maximized: bool) {}
 }

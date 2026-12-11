@@ -12,6 +12,8 @@
 
 use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, FontId, Margin, Painter, Pos2, Rect, Sense, Shadow, Stroke, StrokeKind, Ui};
 
+use crate::motion;
+
 pub const INK: Color32 = Color32::from_rgb(0xed, 0xf4, 0xfd);
 pub const MUTED: Color32 = Color32::from_rgb(0x8b, 0x99, 0xad);
 pub const FAINT: Color32 = Color32::from_rgb(0x6b, 0x7a, 0x8f);
@@ -112,6 +114,38 @@ pub fn single_line(painter: &Painter, text: &str, font: FontId, color: Color32, 
     painter.layout_no_wrap(best, font, color)
 }
 
+/// One line ellipsised in the middle, so the end of a long name survives.
+///
+/// Recorder names such as `Replay 2026-11-18 …` share a long prefix, so cutting
+/// the tail left four rows reading exactly the same. The tail is what tells them
+/// apart; the head says which recorder and day.
+pub fn middle_line(painter: &Painter, text: &str, font: FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let width = width.max(1.0);
+    let full = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    if full.size().x <= width {
+        return full;
+    }
+
+    let characters: Vec<char> = text.chars().collect();
+    let mut best = "…".to_string();
+    let mut low = 0usize;
+    let mut high = characters.len().saturating_sub(1);
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        // A little more of the tail than the head: extensions and timestamps sit there.
+        let head = middle * 2 / 5;
+        let tail = middle - head;
+        let candidate = format!("{}…{}", characters[..head].iter().collect::<String>(), characters[characters.len() - tail..].iter().collect::<String>());
+        if painter.layout_no_wrap(candidate.clone(), font.clone(), color).size().x <= width {
+            best = candidate;
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    painter.layout_no_wrap(best, font, color)
+}
+
 /// Wrapped body text (the sidebar hints and the empty state copy).
 pub fn paragraph(ui: &mut Ui, text: &str, font: FontId, color: Color32, line_height: f32) -> Rect {
     let width = ui.available_width();
@@ -135,35 +169,35 @@ struct Painted {
     rect: Rect,
     galley: std::sync::Arc<egui::Galley>,
     kind: Kind,
-    hovered: bool,
+    /// 0 at rest, 1 fully hovered. Eased rather than switched, so a pointer
+    /// crossing the window is not a row of lights flicking on and off.
+    hover: f32,
     enabled: bool,
     text: Color32,
 }
 
 fn paint(painter: &Painter, button: Painted) {
+    // The surface grows a point and a bit under the pointer while the label and
+    // the rect the pointer is tested against stay put, so the button pops rather
+    // than reflowing.
+    let surface = motion::pop(button.rect, button.hover);
     let fill = match button.kind {
-        Kind::Primary => {
-            if button.hovered {
-                Color32::from_rgb(0xa5, 0xe9, 0xff)
-            } else {
-                ACCENT
-            }
-        }
+        Kind::Primary => motion::mix(ACCENT, Color32::from_rgb(0xa5, 0xe9, 0xff), button.hover),
         Kind::Ghost => Color32::TRANSPARENT,
     };
     if button.enabled {
-        painter.rect_filled(button.rect, CornerRadius::same(9), fill);
+        painter.rect_filled(surface, CornerRadius::same(9), fill);
     }
 
     if button.kind == Kind::Ghost && button.enabled {
-        let alpha = if button.hovered { 77 } else { 41 };
-        painter.rect_stroke(button.rect, CornerRadius::same(9), Stroke::new(1.0, Color32::from_white_alpha(alpha)), StrokeKind::Inside);
+        let alpha = (41.0 + 36.0 * button.hover) as u8;
+        painter.rect_stroke(surface, CornerRadius::same(9), Stroke::new(1.0, Color32::from_white_alpha(alpha)), StrokeKind::Inside);
     }
 
     let color = if !button.enabled {
         button.text.gamma_multiply(0.55)
-    } else if button.hovered && button.kind == Kind::Ghost {
-        INK
+    } else if button.kind == Kind::Ghost {
+        motion::mix(button.text, INK, button.hover)
     } else {
         button.text
     };
@@ -187,7 +221,8 @@ pub fn button(ui: &mut Ui, label: &str, kind: Kind, small: bool, enabled: bool) 
 
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(desired, sense);
-    paint(ui.painter(), Painted { rect, galley, kind, hovered: enabled && response.hovered(), enabled, text: button_text(kind) });
+    let hover = motion::on(ui, response.id, enabled && response.hovered(), motion::MICRO);
+    paint(ui.painter(), Painted { rect, galley, kind, hover, enabled, text: button_text(kind) });
     enabled && response.clicked()
 }
 
@@ -198,7 +233,8 @@ pub fn button_at(ui: &mut Ui, center: Pos2, label: &str, kind: Kind, small: bool
     let (pad_x, pad_y) = if small { (9.0, 5.0) } else { (12.0, 7.0) };
     let rect = Rect::from_center_size(center, vec2(galley.size().x + pad_x * 2.0, galley.size().y + pad_y * 2.0));
     let response = ui.interact(rect, ui.scope_id().with(("button-at", label)), Sense::click());
-    paint(ui.painter(), Painted { rect, galley, kind, hovered: response.hovered(), enabled: true, text: button_text(kind) });
+    let hover = motion::on(ui, response.id, response.hovered(), motion::MICRO);
+    paint(ui.painter(), Painted { rect, galley, kind, hover, enabled: true, text: button_text(kind) });
     response.clicked()
 }
 
@@ -213,52 +249,46 @@ pub fn mono_chip(ui: &mut Ui, label: &str, active: bool) -> bool {
 }
 
 fn chip_with(ui: &mut Ui, label: &str, active: bool, font: FontId) -> bool {
-    let text = if active { DEEP } else { MUTED };
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, text);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, MUTED);
     let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 20.0, galley.size().y + 10.0), Sense::click());
+
+    // Two eased values: how far the pointer is on it, and how far it is the
+    // chosen one. A chip that becomes the gap therefore fills instead of
+    // flashing, and the one it replaced drains.
+    let hover = motion::on(ui, response.id, response.hovered(), motion::MICRO);
+    let chosen = motion::on(ui, response.id.with("active"), active, motion::MICRO);
+
     let painter = ui.painter();
+    let surface = motion::pop(rect, hover.max(chosen * 0.35));
+    let rest = motion::mix(Color32::from_white_alpha(18), Color32::from_white_alpha(31), hover);
+    painter.rect_filled(surface, CornerRadius::same(8), motion::mix(rest, ACCENT, chosen));
 
-    let fill = if active {
-        ACCENT
-    } else if response.hovered() {
-        Color32::from_white_alpha(31)
-    } else {
-        Color32::from_white_alpha(18)
-    };
-    painter.rect_filled(rect, CornerRadius::same(8), fill);
-
-    if !active {
-        painter.rect_stroke(
-            rect,
-            CornerRadius::same(8),
-            Stroke::new(1.0, Color32::from_white_alpha(if response.hovered() { 20 } else { 26 })),
-            StrokeKind::Inside,
-        );
+    let border = (26.0 * (1.0 - chosen)) as u8;
+    if border > 0 {
+        painter.rect_stroke(surface, CornerRadius::same(8), Stroke::new(1.0, Color32::from_white_alpha(border)), StrokeKind::Inside);
     }
 
-    let color = if active {
-        DEEP
-    } else if response.hovered() {
-        INK
-    } else {
-        MUTED
-    };
+    let color = motion::mix(motion::mix(MUTED, INK, hover), DEEP, chosen);
     painter.galley(rect.center() - galley.size() * 0.5, galley, color);
     response.clicked()
 }
 
 /// `input[type=checkbox]`: a 15px rounded square with a hand-drawn tick.
-pub fn paint_checkbox(painter: &Painter, rect: Rect, checked: bool, indeterminate: bool) {
+///
+/// `fill` is how far it is checked, eased by the caller: the box fills and the
+/// tick draws itself in rather than appearing between two frames.
+pub fn paint_checkbox(painter: &Painter, rect: Rect, checked: bool, indeterminate: bool, fill: f32) {
     let radius = CornerRadius::same(4);
-    if checked {
-        painter.rect_filled(rect, radius, ACCENT);
-    } else {
-        painter.rect_filled(rect, radius, Color32::from_white_alpha(26));
-        painter.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_white_alpha(51)), StrokeKind::Inside);
+    let fill = fill.clamp(0.0, 1.0);
+    painter.rect_filled(rect, radius, motion::mix(Color32::from_white_alpha(26), ACCENT, fill));
+
+    let border = (51.0 * (1.0 - fill)) as u8;
+    if border > 0 {
+        painter.rect_stroke(rect, radius, Stroke::new(1.0, Color32::from_white_alpha(border)), StrokeKind::Inside);
     }
 
-    if checked {
-        let stroke = Stroke::new(1.9, DEEP);
+    if checked && fill > 0.05 {
+        let stroke = Stroke::new(1.9, Color32::from_rgba_unmultiplied(DEEP.r(), DEEP.g(), DEEP.b(), (255.0 * fill) as u8));
         painter.line_segment([pos2(rect.left() + 3.6, rect.center().y + 0.2), pos2(rect.left() + 6.4, rect.bottom() - 3.6)], stroke);
         painter.line_segment([pos2(rect.left() + 6.4, rect.bottom() - 3.6), pos2(rect.right() - 3.4, rect.top() + 4.2)], stroke);
     } else if indeterminate {
@@ -269,8 +299,27 @@ pub fn paint_checkbox(painter: &Painter, rect: Rect, checked: bool, indeterminat
 /// A checkbox at a known rectangle; the response is separate from any row click.
 pub fn checkbox_at(ui: &mut Ui, rect: Rect, checked: bool, indeterminate: bool, id: impl std::hash::Hash + std::fmt::Debug) -> bool {
     let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-    paint_checkbox(ui.painter(), rect, checked, indeterminate);
+    let fill = motion::on(ui, response.id, checked, motion::MICRO);
+    paint_checkbox(ui.painter(), rect, checked, indeterminate, fill);
     response.clicked()
+}
+
+/// `input[type=text]`: a single-line field in the same glass as the cards.
+pub fn input(ui: &mut Ui, value: &mut String) -> egui::Response {
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(4, 8, 14, 184);
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, white(26));
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, accent(140));
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0, accent(140));
+        visuals.widgets.inactive.corner_radius = CornerRadius::same(9);
+        visuals.widgets.hovered.corner_radius = CornerRadius::same(9);
+        visuals.widgets.active.corner_radius = CornerRadius::same(9);
+        visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(143, 225, 255, 70);
+
+        ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(9, 7)).font(egui::TextStyle::Monospace))
+    })
+    .inner
 }
 
 /// The radio buttons under the name template.
@@ -279,16 +328,21 @@ pub fn radio(ui: &mut Ui, label: &str, selected: bool) -> bool {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, MUTED);
     let desired = vec2(13.0 + 6.0 + galley.size().x, galley.size().y.max(13.0));
     let (rect, response) = ui.allocate_exact_size(desired, Sense::click());
+    let chosen = motion::on(ui, response.id, selected, motion::MICRO);
+    let hover = motion::on(ui, response.id.with("hover"), response.hovered(), motion::MICRO);
     let painter = ui.painter();
 
+    // The dot pops out a little under the pointer, the same lean the buttons
+    // have, so a row of radios answers the cursor.
     let center = pos2(rect.left() + 6.5, rect.center().y);
-    painter.circle_filled(center, 6.5, Color32::from_white_alpha(18));
-    painter.circle_stroke(center, 6.5, Stroke::new(1.0, if selected { ACCENT } else { Color32::from_white_alpha(61) }));
-    if selected {
-        painter.circle_filled(center, 3.0, ACCENT);
+    let radius = 6.5 + 0.9 * hover;
+    painter.circle_filled(center, radius, Color32::from_white_alpha(18));
+    painter.circle_stroke(center, radius, Stroke::new(1.0, motion::mix(Color32::from_white_alpha(61), ACCENT, chosen)));
+    if chosen > 0.05 {
+        painter.circle_filled(center, 3.0 * chosen, ACCENT);
     }
 
-    let color = if response.hovered() { INK } else { MUTED };
+    let color = motion::mix(MUTED, INK, hover);
     painter.galley(pos2(center.x + 6.5 + 6.0, rect.center().y - galley.size().y / 2.0), galley, color);
     response.clicked()
 }
@@ -297,10 +351,14 @@ pub fn radio(ui: &mut Ui, label: &str, selected: bool) -> bool {
 pub fn folder_block(ui: &mut Ui, title: &str, path: &str) -> bool {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, 54.0), Sense::click());
+    let hover = motion::on(ui, response.id, response.hovered(), motion::MICRO);
     let painter = ui.painter();
 
-    painter.rect_filled(rect, CornerRadius::same(10), Color32::from_white_alpha(if response.hovered() { 20 } else { 13 }));
-    painter.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, Color32::from_white_alpha(23)), StrokeKind::Inside);
+    // A wide surface pops by half as much: the same lean, without its edges
+    // pushing into the panel's padding.
+    let surface = motion::pop(rect, hover * 0.5);
+    painter.rect_filled(surface, CornerRadius::same(10), motion::mix(Color32::from_white_alpha(13), Color32::from_white_alpha(20), hover));
+    painter.rect_stroke(surface, CornerRadius::same(10), Stroke::new(1.0, Color32::from_white_alpha(23)), StrokeKind::Inside);
 
     let inner = rect.shrink2(vec2(10.0, 9.0));
     let title_galley = single_line(painter, title, FontId::proportional(13.0), INK, inner.width());
@@ -339,33 +397,62 @@ pub fn code_block(ui: &mut Ui, text: &str) {
     });
 }
 
+/// A sentence wrapped at its spaces. A word is only cut when it is wider than
+/// the line on its own, so a long path still stays inside the panel while
+/// ordinary prose never ends up split mid-word.
+fn sentence(painter: &Painter, text: &str, font: FontId, color: Color32, line_height: f32, max_width: f32) -> std::sync::Arc<egui::Galley> {
+    let max_width = max_width.max(1.0);
+    let layout = |break_anywhere| {
+        let mut job = egui::text::LayoutJob::default();
+        job.append(text, 0.0, egui::TextFormat { font_id: font.clone(), color, line_height: Some(line_height), ..Default::default() });
+        job.wrap = egui::text::TextWrapping { max_width, max_rows: usize::MAX, break_anywhere, overflow_character: None };
+        painter.layout_job(job)
+    };
+    let galley = layout(false);
+    if galley.size().x > max_width + 0.5 {
+        layout(true)
+    } else {
+        galley
+    }
+}
+
 /// A `.banner` for preview errors and scan failures.
-pub fn banner(ui: &mut Ui, title: &str, detail: &str, tone: Color32) {
-    banner_action(ui, title, detail, tone, None, false);
+pub fn banner(ui: &mut Ui, motion: &mut motion::Motion, title: &str, detail: &str, tone: Color32) {
+    banner_action(ui, motion, title, detail, tone, None, false);
 }
 
 /// A banner with an optional button on the right, which is how the report
 /// card offers to undo the rename it is reporting. Returns whether the button
 /// was clicked.
-pub fn banner_action(ui: &mut Ui, title: &str, detail: &str, tone: Color32, action: Option<&str>, enabled: bool) -> bool {
+///
+/// The banner rises the last few points into place as it fades in. It is drawn
+/// inside the row it already occupies, so nothing below it shifts while it
+/// arrives, and the fade is one-shot: the frames after it are free.
+pub fn banner_action(ui: &mut Ui, motion: &mut motion::Motion, title: &str, detail: &str, tone: Color32, action: Option<&str>, enabled: bool) -> bool {
     let width = ui.available_width();
     let pad = 12.0;
     let detail_font = FontId::proportional(11.0);
     let action_room = action.map(|_| 90.0).unwrap_or(0.0);
-    let mut job = egui::text::LayoutJob::default();
-    job.append(detail, 0.0, egui::TextFormat { font_id: detail_font.clone(), color: MUTED, line_height: Some(15.0), ..Default::default() });
-    job.wrap = egui::text::TextWrapping { max_width: width - pad * 2.0 - action_room, max_rows: usize::MAX, break_anywhere: true, overflow_character: None };
-    let detail_galley = ui.painter().layout_job(job);
 
+    // How far in the banner is has to be known before anything is laid out: a
+    // galley carries its own colour, so the faded colour goes into the layout
+    // rather than into the paint call, which would be ignored.
+    let enter = motion.enter(ui.ctx(), ui.scope_id().with(("banner", title, detail.len())), true, motion::STANDARD);
+    let tone = tone.gamma_multiply(enter);
+    let text = MUTED.gamma_multiply(enter);
+
+    let detail_galley = sentence(ui.painter(), detail, detail_font, text, 15.0, width - pad * 2.0 - action_room);
     let title_galley = ui.painter().layout_no_wrap(title.to_owned(), FontId::proportional(11.5), tone);
     let height = pad + title_galley.size().y + 1.0 + detail_galley.size().y + pad;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let rect = rect.translate(vec2(0.0, (1.0 - enter) * motion::RISE));
+
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(11), Color32::from_white_alpha(15));
+    painter.rect_filled(rect, CornerRadius::same(11), Color32::from_white_alpha((15.0 * enter) as u8));
     painter.rect_stroke(rect, CornerRadius::same(11), Stroke::new(1.0, tone.gamma_multiply(0.55)), StrokeKind::Inside);
 
     painter.galley(pos2(rect.left() + pad, rect.top() + pad - 4.0), title_galley.clone(), tone);
-    painter.galley(pos2(rect.left() + pad, rect.top() + pad - 4.0 + title_galley.size().y + 1.0), detail_galley, MUTED);
+    painter.galley(pos2(rect.left() + pad, rect.top() + pad - 4.0 + title_galley.size().y + 1.0), detail_galley, text);
 
     let mut clicked = false;
     if let (Some(label), true) = (action, enabled) {

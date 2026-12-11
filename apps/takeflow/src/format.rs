@@ -50,7 +50,8 @@ fn local(ms: i64) -> Option<chrono::DateTime<Local>> {
     Local.timestamp_millis_opt(ms).single()
 }
 
-pub fn format_created(ms: i64) -> String {
+/// When the take's recording began, not when the file happened to be created.
+pub fn format_captured(ms: i64) -> String {
     local(ms).map(|date| date.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_else(|| "—".to_string())
 }
 
@@ -73,10 +74,15 @@ pub fn format_session_range(start_ms: i64, end_ms: i64) -> String {
     }
 }
 
-/// The line under a file name: its size, whether metadata was readable, and the
-/// game or app the take was attributed to.
-pub fn recording_note(recording: &Recording) -> String {
-    let mut parts = vec![format_bytes(recording.size_bytes)];
+/// The line under a file name: the folder the take sits in when it is below the
+/// scanned folder, its size, whether metadata was readable, and the game or app
+/// the take was attributed to.
+pub fn row_note(recording: &Recording, folder: Option<&str>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(relative) = folder.and_then(|root| takeflow_core::relative_folder(&recording.path, root)) {
+        parts.push(relative);
+    }
+    parts.push(format_bytes(recording.size_bytes));
     if recording.probe_error.is_some() {
         parts.push("metadata unavailable".to_string());
     }
@@ -116,6 +122,17 @@ pub fn fps_label(recording: &Recording) -> String {
         format!("{} fps", rounded as i64)
     } else {
         format!("{:.2} fps", (fps * 100.0).round() / 100.0)
+    }
+}
+
+/// A path as this platform writes it. Settings can hold forward slashes from a
+/// pasted or hand-edited path, and a window showing `F:/Recordings/Takes` looks
+/// like a URL rather than a folder.
+pub fn native_path(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\")
+    } else {
+        path.to_string()
     }
 }
 

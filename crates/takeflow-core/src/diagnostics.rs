@@ -4,8 +4,8 @@
 //! It lives in core, not the window, so what a report says can be tested without
 //! a GPU or a running app.
 
-use crate::model::{NumberingScope, ProbeStatus, Settings};
-use crate::settings::{config_path, effective_template, preset_for};
+use crate::model::{NumberingScope, ProbeStatus, Settings, GAP_NONE};
+use crate::settings::{config_path, effective_gap, effective_numbering, effective_template, preset_for};
 
 /// Everything the block reports, gathered by the caller so building it stays a
 /// pure formatting step.
@@ -39,17 +39,23 @@ pub fn diagnostics_text(input: &Diagnostics<'_>) -> String {
 
     // The template a rename here would use, and which of the two it is: the open
     // folder's preset or the global one.
-    let scope = match input.folder {
-        Some(folder) if preset_for(input.settings, folder).is_some() => "folder preset",
-        _ => "global template",
-    };
+    // Only the names have two homes: a folder that pins its gap alone still
+    // reports the global template, because that is what it renames with.
+    let names = input.folder.and_then(|folder| preset_for(input.settings, folder)).and_then(|preset| preset.name_template.as_deref());
+    let scope = if names.is_some() { "folder preset" } else { "global template" };
     lines.push(format!("template: {} ({scope})", effective_template(input.settings, input.folder)));
 
-    let numbering = match input.settings.numbering {
+    // Reported for the folder the window has open, because that is what a scan
+    // of it does now — the global values are only what an unset folder falls to.
+    let numbering = match effective_numbering(input.settings, input.folder) {
         NumberingScope::Global => "across the folder",
         NumberingScope::Session => "restarts per session",
     };
-    lines.push(format!("numbering: {numbering}, session gap {} min", input.settings.gap_minutes));
+    let gap = match effective_gap(input.settings, input.folder) {
+        GAP_NONE => "no session gap".to_string(),
+        gap => format!("session gap {gap} min"),
+    };
+    lines.push(format!("numbering: {numbering}, {gap}"));
 
     lines.join("\n")
 }

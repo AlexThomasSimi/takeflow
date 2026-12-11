@@ -4,8 +4,8 @@
 //! container title tag if the recorder wrote one, and the recorder's own file
 //! name; both are read here. Recorders that put the window title in the name —
 //! ShadowPlay, Medal, Outplayed and most others — give a usable game name, while
-//! OBS's default `2026-11-22 12-19-34.mp4` carries nothing, and those takes fall
-//! into the unidentified group rather than being guessed at.
+//! a recorder's numbered default `2026-11-22 12-19-34.mp4` carries nothing, and
+//! those takes fall into the unidentified group rather than being guessed at.
 
 use std::collections::BTreeMap;
 
@@ -176,7 +176,7 @@ pub struct AppGroup {
     /// Display name, taken from the first take that named the app.
     pub name: String,
     pub key: String,
-    /// Sorted by Date Created, like a session.
+    /// Sorted by capture time, like a session.
     pub recordings: Vec<Recording>,
     pub size_bytes: u64,
     pub duration_sec: f64,

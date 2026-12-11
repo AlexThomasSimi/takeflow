@@ -6,6 +6,8 @@ rust/target/
 # Packaging output
 packaging/windows/*.zip
 packaging/windows/*.sha256
+packaging/*.tar.gz
+packaging/*.tar.gz.sha256
 
 # Local app state and scratch folders
 .freebuff/
