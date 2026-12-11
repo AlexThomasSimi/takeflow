@@ -149,12 +149,14 @@ fn the_same_name_in_two_folders_is_two_takes() {
 
 #[test]
 fn a_takes_folder_is_relative_to_the_scanned_folder() {
+    // The folder string comes back with the platform's own separator.
+    let sep = std::path::MAIN_SEPARATOR;
     // Directly in the scanned folder: there is no folder worth repeating.
-    assert_eq!(relative_folder("C:\\rec\\a.mp4", "C:\\rec"), None);
-    assert_eq!(relative_folder("C:\\rec\\Sessions\\b.mp4", "C:\\rec").as_deref(), Some("Sessions"));
-    assert_eq!(relative_folder("C:\\rec\\Sessions\\2026-11-22\\c.mp4", "C:\\rec").as_deref(), Some("Sessions\\2026-11-22"));
+    assert_eq!(relative_folder("C:/rec/a.mp4", "C:/rec"), None);
+    assert_eq!(relative_folder("C:/rec/Sessions/b.mp4", "C:/rec").as_deref(), Some("Sessions"));
+    assert_eq!(relative_folder("C:/rec/Sessions/2026-11-22/c.mp4", "C:/rec"), Some(format!("Sessions{sep}2026-11-22")));
     // Outside the scanned folder there is nothing to name.
-    assert_eq!(relative_folder("D:\\elsewhere\\d.mp4", "C:\\rec"), None);
+    assert_eq!(relative_folder("D:/elsewhere/d.mp4", "C:/rec"), None);
 }
 
 #[test]

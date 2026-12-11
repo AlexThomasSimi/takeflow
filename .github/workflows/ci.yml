@@ -32,7 +32,7 @@ jobs:
         run: cargo clippy --workspace --all-targets
 
       - name: Test
-        run: cargo test --workspace --all-targets
+        run: cargo test --workspace --all-targets --no-fail-fast
 
       - name: Build app
         run: cargo build --release -p takeflow
@@ -55,8 +55,9 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      # One failing test must not hide the rest of the platform's failures.
       - name: Test core
-        run: cargo test -p takeflow-core --all-targets
+        run: cargo test -p takeflow-core --all-targets --no-fail-fast
 
       - name: Check egui app
         run: cargo check -p takeflow --all-targets
