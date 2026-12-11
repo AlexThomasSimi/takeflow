@@ -68,7 +68,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-latest
             label: macos-arm64
           - runner: macos-13
             label: macos-x64
@@ -92,6 +92,7 @@ jobs:
           set -euo pipefail
           version=$(sed -n '/^\[workspace.package\]/,/^\[/p' Cargo.toml | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -1)
           archive="Takeflow_${version}_${{ matrix.label }}.tar.gz"
+          mkdir -p packaging
           tar -czf "packaging/$archive" -C target/release takeflow takeflow-mcp
           cd packaging
           if command -v sha256sum >/dev/null 2>&1; then
