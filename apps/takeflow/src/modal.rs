@@ -24,6 +24,8 @@ enum Action {
     Retarget(String),
     ApplyRetarget,
     CancelRetarget,
+    /// Give every blocked take the first free name core suggests.
+    FixAll,
 }
 
 struct Row {
@@ -52,6 +54,8 @@ struct View {
     /// Which nameable row the keyboard is on, as an ordinal among those rows.
     /// Filled in by `show`, because the arrow keys are read before the card draws.
     focus: Option<usize>,
+    /// Whether the review has blocked takes a bulk fix could name.
+    fixable: bool,
 }
 
 pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &mut Motion) {
@@ -123,6 +127,7 @@ pub fn show(ctx: &egui::Context, library: &mut Library, screen: Rect, motion: &m
         Action::Retarget(path) => library.begin_retarget(&path),
         Action::ApplyRetarget => library.apply_retarget(),
         Action::CancelRetarget => library.cancel_retarget(),
+        Action::FixAll => library.fix_all_conflicts(),
         Action::None => {}
     }
 }
@@ -244,6 +249,7 @@ fn recovery_view(library: &Library) -> View {
         note,
         finished: false,
         focus: None,
+        fixable: false,
     }
 }
 
@@ -277,6 +283,7 @@ fn undo_view(library: &Library) -> View {
             .to_string(),
         finished: false,
         focus: None,
+        fixable: false,
     }
 }
 
@@ -324,6 +331,14 @@ fn render(ui: &mut Ui, view: &View, draft: Option<&mut RetargetDraft>, motion: &
                 };
                 if let Some(next) = picked {
                     action = next;
+                }
+                if view.fixable {
+                    // One click for the usual first-rename case: a folder where
+                    // several takes want the same name.
+                    ui.add_space(8.0);
+                    if theme::button(ui, "Give every blocked take a free name", theme::Kind::Ghost, true, true) {
+                        action = Action::FixAll;
+                    }
                 }
                 if let Some(more) = view.more.as_ref() {
                     let (rect, _) = ui.allocate_exact_size(vec2(inner, 20.0), Sense::hover());
@@ -475,6 +490,7 @@ fn view(library: &Library) -> View {
             note: safety.to_string(),
             finished: true,
             focus: None,
+            fixable: false,
         };
     }
 
@@ -602,6 +618,7 @@ fn view(library: &Library) -> View {
         note,
         finished: false,
         focus: None,
+        fixable: blocked && !flow.running,
     }
 }
 
@@ -629,5 +646,6 @@ fn result_view(report: &RenameReport) -> View {
         note: "Nothing was overwritten and no temporary files were left behind. Rescan to see the folder as it is now.".to_string(),
         finished: true,
         focus: None,
+        fixable: false,
     }
 }

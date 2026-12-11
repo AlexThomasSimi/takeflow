@@ -287,6 +287,36 @@ impl eframe::App for Takeflow {
         self.titlebar(ui, &ctx, titlebar);
 
         self.library.poll();
+
+        // Drag a folder onto the window and it opens, same as the picker.
+        let dropped = ctx.input(|input| input.raw.dropped_files.iter().map(|file| file.path()).find(|path| path.is_dir()).map(|path| path.to_path_buf()));
+        if let Some(folder) = dropped {
+            self.library.set_folder(folder.to_string_lossy().to_string());
+        }
+
+        // F5 reads the folder again, Ctrl+O opens the picker, Ctrl+Z offers the
+        // last rename back. None of them fire while a field has the keyboard,
+        // where the same keys mean something else.
+        let typing = ctx.egui_wants_keyboard_input();
+        let (rescan, open, undo) = ctx.input(|input| {
+            (
+                input.key_pressed(egui::Key::F5),
+                !typing && input.modifiers.command && input.key_pressed(egui::Key::O),
+                !typing && input.modifiers.command && input.key_pressed(egui::Key::Z),
+            )
+        });
+        if rescan && !self.library.scanning {
+            self.library.rescan();
+        }
+        if open {
+            if let Some(picked) = rfd::FileDialog::new().set_title("Choose your recording folder").pick_folder() {
+                self.library.set_folder(picked.to_string_lossy().to_string());
+            }
+        }
+        if undo {
+            self.library.request_undo();
+        }
+
         // One switch for every transition in the window, read from the saved
         // setting once per frame.
         motion::set_reduce(self.library.settings.reduce_motion);

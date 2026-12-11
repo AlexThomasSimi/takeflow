@@ -3,7 +3,7 @@
 //! cards. Row text comes from the plan that `takeflow-core` builds, so the
 //! "New name" column is the real preview, not a guess.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui};
 use takeflow_core::{PlanConflict, PlanEntry, Query, Recording, RenamePlan};
@@ -133,8 +133,10 @@ fn head(ui: &mut Ui, library: &Library) {
     let subtitle = theme::single_line(painter, &subtitle, FontId::proportional(11.5), theme::MUTED, width * 0.6);
     painter.galley(pos2(rect.left(), top + 31.0), subtitle, theme::MUTED);
 
-    let duration: f64 = library.recordings.iter().filter_map(|recording| recording.media.as_ref().and_then(|media| media.duration_sec)).sum();
-    let size: u64 = library.recordings.iter().map(|recording| recording.size_bytes).sum();
+    // The same totals the library reports everywhere else, from one core rule.
+    let totals = takeflow_core::summarize(&library.recordings);
+    let duration = totals.duration_sec;
+    let size = totals.bytes;
 
     // The four numbers count up to what the scan found, so a folder landing
     // reads as work finishing rather than as four labels swapped between two
@@ -253,7 +255,7 @@ fn toolbar(ui: &mut Ui, library: &mut Library) {
     };
     // "3 selected · 120 hidden by search" must not run under the buttons.
     let label_x = box_rect.right() + 8.0;
-    let galley = theme::single_line(&painter, &label, FontId::proportional(11.5), theme::MUTED, (rect.right() - 372.0 - label_x).max(40.0));
+    let galley = theme::single_line(&painter, &label, FontId::proportional(11.5), theme::MUTED, (rect.right() - 502.0 - label_x).max(40.0));
     painter.galley(pos2(label_x, rect.center().y - galley.size().y / 2.0), galley.clone(), theme::MUTED);
 
     // `#clear-selection`: only there while something is selected, and it drops the
@@ -280,7 +282,7 @@ fn toolbar(ui: &mut Ui, library: &mut Library) {
     }
 
     // `.toolbar-actions`: rename the selection, or everything in the folder.
-    let actions = Rect::from_min_max(pos2(rect.right() - 300.0, rect.top()), rect.max);
+    let actions = Rect::from_min_max(pos2(rect.right() - 430.0, rect.top()), rect.max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(actions), |ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let ready = !library.scanning && !library.busy();
@@ -290,6 +292,13 @@ fn toolbar(ui: &mut Ui, library: &mut Library) {
             ui.add_space(8.0);
             if theme::button(ui, "Rename selected", theme::Kind::Ghost, false, ready && chosen > 0 && library.plan.is_some()) {
                 library.open_rename(RenameScope::Selected);
+            }
+            ui.add_space(8.0);
+            // The library as CSV, for a spreadsheet or an editor's notes. Nothing
+            // is written to disk: the text goes to the clipboard.
+            if theme::button(ui, "Copy list", theme::Kind::Ghost, false, total > 0) {
+                ui.ctx().copy_text(takeflow_core::library_csv(&library.recordings));
+                library.notice("Library copied as CSV.", false);
             }
         });
     });
@@ -363,7 +372,7 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                     key: format!("session-{}", session.index),
                     all_selected,
                 };
-                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions, motion);
+                group_card(ui, &card, library, &plan, &mut actions, motion);
             }
         }
         LibraryView::Apps => {
@@ -381,7 +390,7 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                     key: format!("app-{}", group.key),
                     all_selected,
                 };
-                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions, motion);
+                group_card(ui, &card, library, &plan, &mut actions, motion);
             }
         }
         // Nothing is grouped: one card holds every take the search kept, in the
@@ -399,7 +408,7 @@ fn list_body(ui: &mut Ui, library: &mut Library, motion: &mut Motion) {
                     key: "all-takes".to_string(),
                     all_selected,
                 };
-                group_card(ui, &card, &library.selected, &plan, library.folder.as_deref(), &mut actions, motion);
+                group_card(ui, &card, library, &plan, &mut actions, motion);
             }
         }
     }
@@ -465,15 +474,7 @@ struct Card<'a> {
     all_selected: bool,
 }
 
-fn group_card(
-    ui: &mut Ui,
-    card: &Card<'_>,
-    selected: &HashSet<String>,
-    plan: &HashMap<&str, &PlanEntry>,
-    folder: Option<&str>,
-    actions: &mut Vec<RowAction>,
-    motion: &mut Motion,
-) {
+fn group_card(ui: &mut Ui, card: &Card<'_>, library: &Library, plan: &HashMap<&str, &PlanEntry>, actions: &mut Vec<RowAction>, motion: &mut Motion) {
     let (title, range, meta, recordings, key, all_selected) = (&card.title, card.range.clone(), &card.meta, card.recordings, &card.key, card.all_selected);
     let outer = theme::glass(18, egui::Margin { left: 0, right: 0, top: 10, bottom: 12 }).show(ui, |ui| {
         let width = ui.available_width();
@@ -517,7 +518,7 @@ fn group_card(
         }
 
         for (index, recording) in recordings.iter().enumerate() {
-            let is_selected = selected.contains(&recording.path);
+            let is_selected = library.selected.contains(&recording.path);
             let (row, response) = ui.allocate_exact_size(vec2(width, 42.0), Sense::click());
             if response.clicked() {
                 actions.push(RowAction::Toggle(recording.path.clone(), !is_selected));
@@ -550,6 +551,12 @@ fn group_card(
             let hover = motion::on(ui, response.id, response.hovered() && !is_selected, motion::MICRO);
             let chosen = motion::on(ui, response.id.with("selected"), is_selected, motion::MICRO);
 
+            // The frame is asked for here, once per take per frame: core answers
+            // from its cache, and the first time it starts a background pull
+            // instead of making this frame wait for ffmpeg.
+            let texture = library.thumbnail(ui.ctx(), recording);
+            let duplicate = library.duplicates.contains(&recording.path);
+
             let painter = ui.painter();
             if hover > 0.01 {
                 // The hover wash grows with the pointer; the selection behind it
@@ -563,14 +570,28 @@ fn group_card(
             let box_rect = Rect::from_center_size(pos2(row.left() + columns.x[0] + columns.w[0] / 2.0, row.center().y), vec2(15.0, 15.0));
             theme::paint_checkbox(painter, box_rect, is_selected, false, chosen * appear);
 
-            row_cells(painter, &columns, row, recording, plan.get(recording.path.as_str()).copied(), folder, appear);
+            let look =
+                RowLook { entry: plan.get(recording.path.as_str()).copied(), folder: library.folder.as_deref(), appear, texture: texture.as_ref(), duplicate };
+            row_cells(painter, &columns, row, recording, &look);
         }
     });
 
     theme::inset_highlight(ui.painter(), outer.response.rect);
 }
 
-fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &Recording, entry: Option<&PlanEntry>, folder: Option<&str>, appear: f32) {
+/// What a row knows besides the take itself: the plan's answer, how far its
+/// entrance has come, and the frame and duplicate mark it was given.
+#[derive(Clone, Copy)]
+struct RowLook<'a> {
+    entry: Option<&'a PlanEntry>,
+    folder: Option<&'a str>,
+    appear: f32,
+    texture: Option<&'a egui::TextureHandle>,
+    duplicate: bool,
+}
+
+fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &Recording, look: &RowLook<'_>) {
+    let RowLook { entry, folder, appear, texture, duplicate } = *look;
     let stack_top = row.center().y - 11.0;
     // `columns.x` is relative to the card; the card starts where the row starts.
     let left = row.left();
@@ -582,11 +603,29 @@ fn row_cells(painter: &egui::Painter, columns: &Columns, row: Rect, recording: &
     let faint = theme::FAINT.gamma_multiply(appear);
     let warn = theme::WARN.gamma_multiply(appear);
 
-    let name = theme::middle_line(painter, &recording.file_name, FontId::proportional(12.5), ink, columns.w[1]);
-    painter.galley(pos2(left + columns.x[1], stack_top - 2.0), name.clone(), ink);
+    // The frame heads the name column. Its space is reserved whether or not the
+    // picture has arrived, so a row does not jump sideways when it does — and a
+    // window with no ffmpeg keeps the same layout and simply draws the well.
+    let thumb = Rect::from_center_size(pos2(left + columns.x[1] + 30.0, row.center().y), vec2(52.0, 30.0));
+    painter.rect_filled(thumb, CornerRadius::same(5), Color32::from_black_alpha((60.0 * appear) as u8));
+    if let Some(texture) = texture {
+        let size = texture.size_vec2();
+        let scale = (thumb.width() / size.x).min(thumb.height() / size.y);
+        let drawn = Rect::from_center_size(thumb.center(), size * scale);
+        painter.image(texture.id(), drawn, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE.gamma_multiply(appear));
+    }
 
-    let sub = theme::single_line(painter, &format::row_note(recording, folder), FontId::proportional(10.0), faint, columns.w[1]);
-    painter.galley(pos2(left + columns.x[1], stack_top + name.size().y + 1.0), sub, faint);
+    let name_x = left + columns.x[1] + 60.0;
+    let name_width = (columns.w[1] - 60.0).max(40.0);
+    let name = theme::middle_line(painter, &recording.file_name, FontId::proportional(12.5), ink, name_width);
+    painter.galley(pos2(name_x, stack_top - 2.0), name.clone(), ink);
+
+    let mut note = format::row_note(recording, folder);
+    if duplicate {
+        note.push_str(" · looks like a copy");
+    }
+    let sub = theme::single_line(painter, &note, FontId::proportional(10.0), faint, name_width);
+    painter.galley(pos2(name_x, stack_top + name.size().y + 1.0), sub, faint);
 
     let captured = theme::single_line(painter, &format::format_captured(recording.created_at_ms), FontId::proportional(11.0), muted, columns.w[2]);
     painter.galley(pos2(left + columns.x[2], row.center().y - captured.size().y / 2.0), captured, muted);

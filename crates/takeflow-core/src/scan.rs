@@ -8,7 +8,12 @@ use crate::ffprobe::{probe_media, probe_status};
 use crate::model::{is_video_extension, ProbeStatus, Recording, ScanProgress, ScanResult};
 use crate::probe_cache::ProbeCache;
 
-const PROBE_CONCURRENCY: usize = 4;
+/// How many `ffprobe` processes run at once. One per core is the most that can
+/// help, and a cap keeps a 32-thread machine from starting thirty-two of them on
+/// a folder whose files sit on one disk.
+fn probe_concurrency() -> usize {
+    std::thread::available_parallelism().map(|value| value.get()).unwrap_or(4).clamp(2, 8)
+}
 
 pub struct ScanOptions<'a> {
     pub ffprobe_path: Option<&'a str>,
@@ -285,7 +290,7 @@ pub fn probe_recordings(recordings: &mut [Recording], ffprobe: &Path, on_progres
 
     let next = AtomicUsize::new(0);
     let results: Mutex<Vec<(usize, Result<crate::model::MediaInfo, String>)>> = Mutex::new(Vec::with_capacity(count));
-    let workers = PROBE_CONCURRENCY.min(count);
+    let workers = probe_concurrency().min(count);
 
     std::thread::scope(|scope| {
         for _ in 0..workers {

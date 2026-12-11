@@ -538,6 +538,7 @@ fn journal_entries(dir: &Path, pairs: &[(&str, &str, &str)]) -> Vec<JournalEntry
             to: to.to_string(),
             path: dir.join(to).to_string_lossy().to_string(),
             temp: dir.join(temp).to_string_lossy().to_string(),
+            sidecar: None,
         })
         .collect()
 }

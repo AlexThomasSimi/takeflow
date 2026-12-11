@@ -242,8 +242,9 @@ fn duration_from_packets(raw: &str) -> Option<f64> {
     longest.map(|value| (value * 1000.0).round() / 1000.0).filter(|value| *value > 0.0)
 }
 
-/// Windows would otherwise flash a console window for every probe.
-fn hide_window(command: &mut Command) {
+/// Windows would otherwise flash a console window for every probe, and for every
+/// frame the thumbnail cache pulls.
+pub(crate) fn hide_window(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

@@ -137,6 +137,18 @@ fn gap_card(ui: &mut Ui, library: &mut Library) {
             }
         });
 
+        // The folder's own timestamps usually show where one run ends and the
+        // next begins, so the guess is offered as a chip rather than made for
+        // the user.
+        if let Some(suggested) = takeflow_core::suggest_gap(&library.recordings) {
+            if suggested != library.gap {
+                ui.add_space(8.0);
+                if theme::chip(ui, &format!("Looks like {suggested} min"), false) {
+                    library.set_gap(suggested);
+                }
+            }
+        }
+
         ui.add_space(9.0);
         let sentence = if library.gap == GAP_NONE {
             "Every take is a session of its own. Nothing is grouped by capture time.".to_string()

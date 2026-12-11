@@ -76,7 +76,18 @@ fn initialize_tools_and_full_rename_flow() {
 
     let tools = session.request(2, "tools/list", json!({}));
     let names: Vec<&str> = tools["result"]["tools"].as_array().expect("tools array").iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, vec!["takeflow_get_settings", "takeflow_set_settings", "takeflow_scan", "takeflow_preview_rename", "takeflow_rename"]);
+    assert_eq!(
+        names,
+        vec![
+            "takeflow_get_settings",
+            "takeflow_set_settings",
+            "takeflow_scan",
+            "takeflow_preview_rename",
+            "takeflow_rename",
+            "takeflow_history",
+            "takeflow_undo"
+        ]
+    );
 
     // What the scan promises is built from the core, not from a summary kept here.
     let tools = tools["result"]["tools"].as_array().expect("tools array");
@@ -122,6 +133,21 @@ fn initialize_tools_and_full_rename_flow() {
     assert_eq!(files, vec!["1.mp4", "2.mkv", "notes.txt"]);
     assert_eq!(fs::read(recordings.join("1.mp4")).expect("read"), b"one");
     assert!(files.iter().all(|name| !name.starts_with(".takeflow-tmp-")), "temporary files left behind: {files:?}");
+
+    // A rename the server made is recorded, and the way back needs the same
+    // explicit confirmation the rename did.
+    let history = session.request(8, "tools/call", json!({ "name": "takeflow_history", "arguments": {} }));
+    assert!(text_of(&history).contains("1 recorded rename"), "{history}");
+
+    let unconfirmed_undo = session.request(9, "tools/call", json!({ "name": "takeflow_undo", "arguments": {} }));
+    assert_eq!(unconfirmed_undo["result"]["isError"], Value::Bool(true), "{unconfirmed_undo}");
+    assert!(text_of(&unconfirmed_undo).contains("confirm"));
+
+    let undone = session.request(10, "tools/call", json!({ "name": "takeflow_undo", "arguments": { "confirm": true } }));
+    assert!(text_of(&undone).contains("2 restored"), "{undone}");
+    let files: Vec<String> = fs::read_dir(&recordings).expect("read dir").flatten().map(|entry| entry.file_name().to_string_lossy().to_string()).collect();
+    assert!(files.contains(&"OBS take one.mp4".to_string()), "{files:?}");
+    assert!(files.contains(&"OBS take two.mkv".to_string()), "{files:?}");
 }
 
 #[test]

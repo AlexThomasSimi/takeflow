@@ -5,9 +5,9 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 use takeflow_core::naming::{format_duration, format_fps};
 use takeflow_core::{
-    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, is_ffprobe_executable, is_gap_minutes,
-    load_settings, preset_for, preview_plan, probe_status, read_library, rename_with_plan, save_settings_in_scope, video_extensions_phrase, NumberingScope,
-    PlanOptions, ProbeStatus, Recording, SettingsPatch, SESSION_GROUPING,
+    config_path, effective_gap, effective_numbering, effective_template, gap_choices_phrase, group_into_sessions, history_path, is_ffprobe_executable,
+    is_gap_minutes, load_history_from, load_settings, preset_for, preview_plan, probe_status, read_library, rename_with_plan, save_history_to,
+    save_settings_in_scope, undo_last_rename, video_extensions_phrase, NumberingScope, PlanOptions, ProbeStatus, Recording, SettingsPatch, SESSION_GROUPING,
 };
 
 // The version an agent sees in the handshake has to be the build it is actually
@@ -367,6 +367,11 @@ fn tool_rename(args: &Value) -> Value {
                 *cache = None;
             }
             let mut lines: Vec<String> = report.renamed.iter().map(|entry| format!("{} -> {}", entry.from, entry.to)).collect();
+            // Record what moved, so an agent's rename can be walked back with
+            // takeflow_undo exactly as the window's can.
+            if let Err(error) = save_history_to(&history_path(), &folder, &report) {
+                lines.push(format!("WARNING: the rename happened but undo was not recorded: {error}"));
+            }
             for failure in &report.failed {
                 lines.push(format!("FAILED {}: {}", failure.file_name, failure.error));
             }
@@ -379,6 +384,46 @@ fn tool_rename(args: &Value) -> Value {
                 report.duration_ms
             ));
             lines.push(format!("plan conflicts: {}", plan.conflicts));
+            text_result(lines.join("\n"))
+        }
+        Err(error) => tool_error(error),
+    }
+}
+
+fn tool_history() -> Value {
+    let history = load_history_from(&history_path());
+    if history.is_empty() {
+        return text_result("No renames have been recorded, so there is nothing to undo.");
+    }
+
+    let mut lines = vec![format!("{} recorded rename(s), newest last:", history.runs.len())];
+    for (index, run) in history.runs.iter().enumerate() {
+        let when = chrono::DateTime::from_timestamp_millis(run.finished_at_ms)
+            .map(|value| value.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        lines.push(format!("{}. {} · {} file(s) · {when}", index + 1, run.folder, run.pairs.len()));
+    }
+    lines.push(String::new());
+    lines.push("The newest run is what takeflow_undo restores.".to_string());
+    text_result(lines.join("\n"))
+}
+
+fn tool_undo(args: &Value) -> Value {
+    if args.get("confirm").and_then(Value::as_bool) != Some(true) {
+        return tool_error("Undoing a rename requires confirm: true after the user agrees.");
+    }
+
+    match undo_last_rename(true) {
+        Ok(report) => {
+            if let Ok(mut cache) = CACHE.lock() {
+                *cache = None;
+            }
+            let mut lines: Vec<String> = report.renamed.iter().map(|pair| format!("{} -> {}", pair.from, pair.to)).collect();
+            for failure in &report.failed {
+                lines.push(format!("FAILED {}: {}", failure.file_name, failure.error));
+            }
+            lines.push(String::new());
+            lines.push(format!("{} restored, {} failed ({} ms).", report.renamed.len(), report.failed.len(), report.duration_ms));
             text_result(lines.join("\n"))
         }
         Err(error) => tool_error(error),
@@ -473,6 +518,25 @@ fn tool_definitions() -> Vec<Value> {
                 "additionalProperties": false
             }
         }),
+        json!({
+            "name": "takeflow_history",
+            "title": "Rename history",
+            "description": "List the renames that can still be undone, newest last, with the folder each ran in. Read-only.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+        }),
+        json!({
+            "name": "takeflow_undo",
+            "title": "Undo the last rename",
+            "description": "Put back the names the newest recorded rename moved, all or nothing. Refuses if a renamed file is gone or an original name has been taken again. Requires confirm: true and the user's agreement.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "confirm": { "type": "boolean", "const": true, "description": "Must be true: the user agreed to undo that rename." }
+                },
+                "required": ["confirm"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
@@ -489,6 +553,8 @@ fn handle_tool_call(id: Option<Value>, params: &Value) -> Value {
         "takeflow_scan" => tool_scan(args),
         "takeflow_preview_rename" => tool_preview(args),
         "takeflow_rename" => tool_rename(args),
+        "takeflow_history" => tool_history(),
+        "takeflow_undo" => tool_undo(args),
         other => return rpc_error(id, -32602, &format!("Unknown tool: {other}")),
     };
     success(id, result)

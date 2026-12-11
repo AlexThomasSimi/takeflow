@@ -25,10 +25,20 @@ frontend build, no server, no network, no telemetry, no updater, no account.
 
 ## Build environment on this machine
 
+The project was moved to `I:/Dev/freebuff-projects/` on 2026-12-09. The Rust
+toolchain moved to `F:/Rust` at the same time, so the old
+`C:/Users/Alex/.cargo/bin` entry in the user PATH is stale and `cargo` is not
+found in a fresh Git Bash. Use the real locations:
+
 ```sh
-export PATH="$USERPROFILE/.cargo/bin:$PATH"   # cargo is not on PATH in Git Bash
+export PATH="/f/Rust/cargo/bin:$PATH"
+export CARGO_HOME=F:/Rust/cargo
+export RUSTUP_HOME=F:/Rust/rustup
 export CARGO_TARGET_DIR=F:/takeflow-target    # build output is NOT in ./target
 ```
+
+(`CARGO_HOME` and `RUSTUP_HOME` are already user environment variables with
+these values; only the PATH entry still points at the old folder.)
 
 - Shell commands are capped at ~295 s. A cold release build is ~2.5–3 min and
   will not fit with anything else; run it alone or expect the cap.
@@ -221,7 +231,7 @@ app's behaviour, port it to Rust piece by piece, prove each piece matches) and
 .NET assemblies and sites).
 
 **rust-anything is installed (2026-11-29, v5.0.2).** `cargo install rust-anything` put
-`rust-anything.exe` (30 MB) in `C:\Users\Alex\.cargo\bin`. `rust-anything setup` registered its
+`rust-anything.exe` (30 MB) in the cargo bin folder, now `F:\Rust\cargo\bin`. `rust-anything setup` registered its
 MCP server (`rust-anything mcp`) in `~/.codex/config.toml` under `[mcp_servers.rust-anything]`
 and copied the workflow skill to `~/.codex/skills/rust-anything/` (`SKILL.md`, `whole-app.md`,
 `languages/`). Only Codex was detected — Claude Code, Cursor, Gemini CLI and OpenCode are not on
@@ -238,7 +248,7 @@ and local-first; installing it changes the agent's MCP setup, so ask before wiri
 
 ## Where it stands
 
-Version 0.2.3, 204 tests, `rust-ui` well ahead of `origin`: the rename journal and
+Version 0.2.3, 237 tests, `rust-ui` well ahead of `origin`: the rename journal and
 recovery card, the probe cache, per-take naming, the folder watch, settings that
 survive a bad file, the listing before probing, recorder-neutral copy with
 `{title}`, the rename history, search, keyboard selection in the review and
@@ -258,8 +268,31 @@ Windows, is not a second entry) and cap the list at `RECENT_LIMIT` (6); the
 sidebar draws them under the folder block, leaving out the open one, and a click
 calls `set_folder`. `apply_patch` records a folder from any patch, so the MCP
 `set_settings` path keeps the same list, and a settings file written before the
-list existed seeds it from the folder it opens. Backlog order from here: the
-rest of `ROADMAP.md`'s "Later, if it earns its place".
+list existed seeds it from the folder it opens.
+
+Thumbnails are in (added 2026-11-30). `thumbs.rs` pulls one frame per take with
+`ffmpeg`, scales it to 96 px and caches it as binary PPM under
+`%APPDATA%\Takeflow\thumbnails`, keyed like the probe cache (path, size, stamp),
+so a rename costs no frames. PPM carries its own width and height in an ASCII
+header, which is why neither side needs an image decoder. A row asks core for a
+frame while it draws; the first request starts one of at most three background
+`ffmpeg` workers, and a take whose frame cannot be read is not retried. Without
+`ffmpeg` the rows keep the same layout and draw an empty well. Measured: the
+exact command on this machine returns `P6\n170 96\n255\n`, 48,974 bytes, for a
+320x180 source. **The window itself was not visually checked.**
+
+Also added 2026-11-30: a take's `.txt` sidecar moves with it, comes back on undo
+and in journal recovery, and is never overwritten (if its new name is taken it
+stays beside the old one); duplicates are flagged by size and length
+(`duplicates.rs`, shown as "looks like a copy"); the review can give every
+blocked take a free name at once (`plan::free_all_variants`); the toolbar copies
+the library as CSV (`export.rs`, RFC 4180 quoting); `gap::suggest_gap` offers the
+break a folder's own timestamps show; F5 rescans, Ctrl+O opens the picker, Ctrl+Z
+offers the last rename back (none of them while a field has the keyboard) and a
+folder can be dragged onto the window; and `takeflow-mcp` gained
+`takeflow_history` and `takeflow_undo`, with an agent's rename recorded in the
+same history the window undoes. Backlog order from here: the rest of
+`ROADMAP.md`'s "Later, if it earns its place".
 
 Added 2026-11-24 after the safety review: `rename.rs` writes
 `rename-journal.json` (next to the settings) **before** the first file moves,

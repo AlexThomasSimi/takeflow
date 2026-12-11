@@ -6,19 +6,21 @@
 //! UI reads (sessions, the rename preview) is recomputed from core when the inputs
 //! change, never cached by hand.
 
-use std::collections::{BTreeSet, HashSet};
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use eframe::egui;
 use takeflow_core::{
-    diagnostics_text, effective_gap, effective_numbering, effective_template, free_variant, group_by_app, group_into_sessions, history_path, journal_path,
-    list_takes, load_history_from, load_journal_from, load_settings_checked, now_ms, preset_for, preset_sets_more_than_names, preview_plan, probe_status,
-    read_library_streamed, recover_from, rename_ready_entries, retarget_entry, save_gap, save_history_to, save_numbering, save_preset, save_settings,
-    settled_missing, settled_new_takes, stamps_of, undo_last_rename, AppGroup, Diagnostics, Focus, NumberingScope, PlanConflict, PlanOptions, ProbeStatus,
-    Query, Recording, RenameJournal, RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord, WatchReport,
+    diagnostics_text, duplicate_paths, effective_gap, effective_numbering, effective_template, ensure_thumbnail, find_ffmpeg, free_all_variants, free_variant,
+    group_by_app, group_into_sessions, history_path, journal_path, list_takes, load_history_from, load_journal_from, load_settings_checked, now_ms, preset_for,
+    preset_sets_more_than_names, preview_plan, probe_status, read_library_streamed, read_thumbnail, recover_from, rename_ready_entries, retarget_entry,
+    save_gap, save_history_to, save_numbering, save_preset, save_settings, settled_missing, settled_new_takes, stamps_of, thumbnail_key, thumbnail_path_in,
+    thumbnails_dir, undo_last_rename, AppGroup, Diagnostics, Focus, NumberingScope, PlanConflict, PlanOptions, ProbeStatus, Query, Recording, RenameJournal,
+    RenamePlan, RenameReport, ScanProgress, ScanResult, Session, Settings, SettingsPatch, UndoRecord, WatchReport,
 };
 
 enum ScanMessage {
@@ -46,6 +48,27 @@ pub struct Toast {
     pub bad: bool,
     until: Instant,
 }
+
+/// Row frames, keyed by the cache key core gives a take's current version.
+/// Interior-mutable so the list can ask for one while it borrows the library to
+/// draw, and a texture is only uploaded once per take.
+#[derive(Default)]
+pub struct Thumbnails {
+    textures: HashMap<String, egui::TextureHandle>,
+    /// Frames an `ffmpeg` worker is already pulling, so a row drawn every frame
+    /// does not start a new process every frame.
+    loading: HashSet<String>,
+    /// Takes `ffmpeg` could not read a frame from, so a broken file is not
+    /// retried on every frame it is visible.
+    failed: HashSet<String>,
+    /// Extractions in flight. A folder of sixty takes must not start sixty
+    /// `ffmpeg` processes; the rows that miss the cap try again on a later frame.
+    active: usize,
+}
+
+/// How many frames are pulled at once. Enough to fill a screen of rows quickly,
+/// few enough to leave the disk and the machine alone.
+const MAX_CONCURRENT_THUMBS: usize = 3;
 
 impl Toast {
     fn new(text: impl Into<String>, bad: bool) -> Self {
@@ -166,6 +189,13 @@ pub struct Library {
     /// The "Restore the names an interrupted rename was moving?" card is open.
     pub recover_confirm: bool,
 
+    /// Frames for the rows, and the `ffmpeg` that can pull them. Frames are a
+    /// convenience: without ffmpeg the list draws its rows exactly as before.
+    pub thumbnails: Arc<Mutex<Thumbnails>>,
+    ffmpeg: Option<PathBuf>,
+    /// Takes whose size and length match another take's, so a row can say so.
+    pub duplicates: BTreeSet<String>,
+
     /// Takes the watch has seen land in the open folder since the scan. Shown as
     /// an offer; nothing about them has been renamed.
     pub new_takes: Vec<String>,
@@ -227,6 +257,9 @@ impl Library {
             undo_confirm: false,
             recovery: load_journal_from(&journal_path()),
             recover_confirm: false,
+            thumbnails: Arc::new(Mutex::new(Thumbnails::default())),
+            ffmpeg: find_ffmpeg(None),
+            duplicates: BTreeSet::new(),
             new_takes: Vec::new(),
             missing_takes: Vec::new(),
             scan: None,
@@ -253,6 +286,9 @@ impl Library {
         if self.scanning {
             return;
         }
+        // Cheap, and it means installing ffmpeg and hitting Rescan starts the
+        // frames without a restart.
+        self.ffmpeg = find_ffmpeg(None);
 
         let ffprobe = self.settings.ffprobe_path.clone();
         let (sender, receiver) = channel();
@@ -424,6 +460,7 @@ impl Library {
         if self.sessions_dirty {
             self.sessions = group_into_sessions(&self.recordings, self.gap);
             self.apps = group_by_app(&self.recordings);
+            self.duplicates = duplicate_paths(&self.recordings);
             self.sessions_dirty = false;
         }
 
@@ -614,6 +651,71 @@ impl Library {
         self.plan_error = None;
         self.stop_watch();
         self.start_scan();
+    }
+
+    /// A row's frame, loaded from the cache or asked for in the background. It
+    /// never blocks drawing: the first frames a scan shows arrive a moment later
+    /// and the row is repainted when they do.
+    pub fn thumbnail(&self, ctx: &egui::Context, recording: &Recording) -> Option<egui::TextureHandle> {
+        let key = thumbnail_key(recording);
+        let mut state = self.thumbnails.lock().ok()?;
+        if let Some(cached) = state.textures.get(&key) {
+            return Some(cached.clone());
+        }
+        if state.failed.contains(&key) || state.loading.contains(&key) || state.active >= MAX_CONCURRENT_THUMBS {
+            return None;
+        }
+
+        let path = thumbnail_path_in(&thumbnails_dir(), recording);
+        if path.is_file() {
+            if let Some(frame) = read_thumbnail(&path) {
+                let image = egui::ColorImage::from_rgba_unmultiplied([frame.width as usize, frame.height as usize], &frame.rgba);
+                let texture = ctx.load_texture(key.clone(), image, egui::TextureOptions::LINEAR);
+                state.textures.insert(key, texture.clone());
+                return Some(texture);
+            }
+        }
+
+        let ffmpeg = self.ffmpeg.clone()?;
+        state.loading.insert(key.clone());
+        state.active += 1;
+        let recording = recording.clone();
+        let thumbs = Arc::clone(&self.thumbnails);
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let extracted = ensure_thumbnail(&ffmpeg, &recording, &thumbnails_dir()).is_ok();
+            if let Ok(mut state) = thumbs.lock() {
+                state.loading.remove(&key);
+                state.active = state.active.saturating_sub(1);
+                if !extracted {
+                    state.failed.insert(key);
+                }
+            }
+            ctx.request_repaint();
+        });
+        None
+    }
+
+    /// Gives every take the review still blocks the first free name core can
+    /// find, so a folder where most names collide is one click rather than one
+    /// click per take.
+    pub fn fix_all_conflicts(&mut self) {
+        let Some(flow) = self.rename.as_mut() else {
+            return;
+        };
+        if flow.running {
+            return;
+        }
+        let Some(plan) = flow.plan.as_mut() else {
+            return;
+        };
+        let fixed = free_all_variants(plan);
+        flow.focus.clear();
+        self.toast = Some(if fixed > 0 {
+            Toast::new(format!("Gave {fixed} take{} a free name.", if fixed == 1 { "" } else { "s" }), false)
+        } else {
+            Toast::new("Every variant of every blocked name is taken too.", true)
+        });
     }
 
     /// A one-line message, the same toast the Tauri app shows after a copy.

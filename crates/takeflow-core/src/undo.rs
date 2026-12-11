@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::journal::sidecar_of;
 use crate::model::{RenameFailure, RenameReport, RenamedPair};
 use crate::rename::{path_exists, temp_path_for};
 use crate::settings::config_dir;
@@ -170,6 +171,37 @@ fn original_file(current: &Path, pair: &RenamedPair) -> PathBuf {
     current.parent().unwrap_or_else(|| Path::new(".")).join(&pair.from)
 }
 
+/// One staged sidecar: where it was after the rename, its temporary name, and the
+/// name its take is going back to.
+struct StagedSidecar {
+    current: PathBuf,
+    temp: PathBuf,
+    target: PathBuf,
+}
+
+/// Moves a sidecar out of the way as part of the same restore. A sidecar whose
+/// original name is already held by something else is left where it is: notes are
+/// never overwritten to make an undo tidy.
+fn stage_sidecar(current_video: &Path, original_video: &Path) -> Option<StagedSidecar> {
+    let current = sidecar_of(current_video);
+    if !current.is_file() {
+        return None;
+    }
+    let target = sidecar_of(original_video);
+    if path_exists(&target) {
+        return None;
+    }
+    let temp = temp_path_for(&current);
+    fs::rename(&current, &temp).ok()?;
+    Some(StagedSidecar { current, temp, target })
+}
+
+fn restore_sidecar(sidecar: &StagedSidecar) {
+    if sidecar.temp.is_file() && !path_exists(&sidecar.current) {
+        let _ = fs::rename(&sidecar.temp, &sidecar.current);
+    }
+}
+
 /// Puts the newest recorded names back, all or nothing, and keeps the runs that
 /// came before it available.
 pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
@@ -203,8 +235,8 @@ pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
     let mut report = RenameReport { renamed: Vec::new(), unchanged: 0, failed: Vec::new(), finished_at_ms: 0, duration_ms: 0 };
 
     // Phase 1: out of the new names, into temporary ones, so a case-only restore
-    // or a swap cannot collide with itself.
-    let mut staged: Vec<(&RenamedPair, PathBuf)> = Vec::new();
+    // or a swap cannot collide with itself. The sidecar follows its take.
+    let mut staged: Vec<(&RenamedPair, PathBuf, Option<StagedSidecar>)> = Vec::new();
     for pair in &record.pairs {
         if pair.from == pair.to {
             continue;
@@ -212,7 +244,10 @@ pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
         let current = current_file(&folder, pair);
         let temp = temp_path_for(&current);
         match fs::rename(&current, &temp) {
-            Ok(()) => staged.push((pair, temp)),
+            Ok(()) => {
+                let sidecar = stage_sidecar(&current, &original_file(&current, pair));
+                staged.push((pair, temp, sidecar));
+            }
             Err(error) => {
                 report.failed.push(RenameFailure { path: current.to_string_lossy().to_string(), file_name: pair.to.clone(), error: error.to_string() })
             }
@@ -220,12 +255,20 @@ pub fn undo_from(path: &Path, confirmed: bool) -> Result<RenameReport, String> {
     }
 
     // Phase 2: temporary names back to the originals.
-    for (pair, temp) in staged {
+    for (pair, temp, sidecar) in staged {
         let target = original_file(&current_file(&folder, pair), pair);
         match fs::rename(&temp, &target) {
-            Ok(()) => report.renamed.push(RenamedPair { from: pair.to.clone(), to: pair.from.clone(), path: target.to_string_lossy().to_string() }),
+            Ok(()) => {
+                if let Some(sidecar) = &sidecar {
+                    let _ = fs::rename(&sidecar.temp, &sidecar.target);
+                }
+                report.renamed.push(RenamedPair { from: pair.to.clone(), to: pair.from.clone(), path: target.to_string_lossy().to_string() });
+            }
             Err(error) => {
                 let _ = fs::rename(&temp, current_file(&folder, pair));
+                if let Some(sidecar) = &sidecar {
+                    restore_sidecar(sidecar);
+                }
                 report.failed.push(RenameFailure { path: target.to_string_lossy().to_string(), file_name: pair.from.clone(), error: error.to_string() });
             }
         }

@@ -34,6 +34,25 @@ pub struct JournalEntry {
     /// The temporary name in between, which is what an interrupted run leaves on
     /// disk.
     pub temp: String,
+    /// The `.txt` written beside the take, when it had one: notes follow the name
+    /// they belong to, so a restore has to move them too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidecar: Option<JournalSidecar>,
+}
+
+/// The sidecar of one take: where it is now, where it should end up, and the
+/// temporary name it passes through with the video.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalSidecar {
+    pub from: String,
+    pub to: String,
+    pub temp: String,
+}
+
+/// The text file written beside a take, by convention `<take>.txt`.
+pub fn sidecar_of(video: &Path) -> PathBuf {
+    video.with_extension("txt")
 }
 
 /// What a rename was about to do, written down before it did any of it.
@@ -184,12 +203,39 @@ pub fn recover_from(path: &Path, confirmed: bool) -> Result<RenameReport, String
     report.finished_at_ms = chrono::Utc::now().timestamp_millis();
     report.duration_ms = started.elapsed().as_millis() as i64;
 
+    // Sidecars follow best-effort: a note file is never deleted or overwritten,
+    // and a name taken again is not worth failing the video restore over.
+    for entry in &journal.entries {
+        if let Some(sidecar) = &entry.sidecar {
+            restore_sidecar(sidecar);
+        }
+    }
+
     // A restore that finished has nothing left for the next start to find; one
     // that failed keeps its journal so it can be tried again.
     if report.failed.is_empty() {
         clear_journal_at(path);
     }
     Ok(report)
+}
+
+/// Puts a sidecar back where its take's original name expects it, from either the
+/// temporary name or the new one, without overwriting anything.
+fn restore_sidecar(sidecar: &JournalSidecar) {
+    let original = PathBuf::from(&sidecar.from);
+    let named = PathBuf::from(&sidecar.to);
+    for candidate in [&sidecar.temp, &sidecar.to] {
+        let current = PathBuf::from(candidate);
+        if !current.is_file() {
+            continue;
+        }
+        if !path_exists(&original) {
+            let _ = fs::rename(&current, &original);
+        } else if current != named && !path_exists(&named) {
+            let _ = fs::rename(&current, &named);
+        }
+        return;
+    }
 }
 
 /// The app's restore, reading the journal the last rename left behind.

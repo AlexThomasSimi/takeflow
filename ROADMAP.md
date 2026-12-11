@@ -44,6 +44,15 @@ useful, and anything here can be dropped if it makes the safe path less safe.
   the file selected.
 * Recent folders: the sidebar keeps the last few folders opened, newest first,
   so switching back does not mean finding one in a picker again.
+* A frame from every take, pulled by `ffmpeg` and cached, so the list shows what
+  a take looks like instead of only what it is called.
+* Takes that look like the same recording flagged by size and length.
+* One click in the review gives every blocked take its first free name.
+* Copy the library as CSV, for a spreadsheet or an editor's notes.
+* The session gap a folder's own timestamps imply, offered as a chip.
+* F5 rescans, Ctrl+O opens the picker, Ctrl+Z offers the last rename back, and a
+  folder can be dragged onto the window.
+* `takeflow-mcp` can list the rename history and undo the newest run.
 * Windows portable build, release and test builds.
 
 ## Next

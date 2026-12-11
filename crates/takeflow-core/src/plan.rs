@@ -204,6 +204,29 @@ pub fn free_variant(plan: &RenamePlan, path: &str) -> Result<String, String> {
     Err("Every variant of that name is taken.".to_string())
 }
 
+/// Gives every take the plan still blocks its first free variant, so a folder
+/// where most names collide does not need a click per take. Returns how many
+/// takes were given a name; a take whose every variant is taken keeps its
+/// conflict and is left for the user to name.
+pub fn free_all_variants(plan: &mut RenamePlan) -> usize {
+    let blocked: Vec<String> = plan
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry.conflict, PlanConflict::Exists | PlanConflict::Duplicate | PlanConflict::Invalid))
+        .map(|entry| entry.path.clone())
+        .collect();
+
+    let mut resolved = 0;
+    for path in blocked {
+        if let Ok(base) = free_variant(plan, &path) {
+            if retarget_entry(plan, &path, &base).is_ok() {
+                resolved += 1;
+            }
+        }
+    }
+    resolved
+}
+
 /// The name without the take's extension, so typing `clip.mkv` back in does not
 /// leave the take called `clip.mkv.mkv`.
 fn strip_extension<'a>(name: &'a str, ext: &str) -> &'a str {
