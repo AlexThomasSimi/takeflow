@@ -251,7 +251,7 @@ pub fn read_thumbnail(path: &Path) -> Option<Thumbnail> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_ffmpeg_executable, parse_ppm, resolve_ffmpeg, thumbnail_key, Thumbnail};
+    use super::{ffmpeg_name, is_ffmpeg_executable, parse_ppm, resolve_ffmpeg, thumbnail_key, Thumbnail};
     use crate::model::{MediaInfo, Recording};
     use std::path::Path;
 
@@ -306,13 +306,15 @@ mod tests {
 
     #[test]
     fn ffmpeg_is_looked_up_by_name_beside_the_app_then_on_path() {
+        // The program is called ffmpeg.exe on Windows and ffmpeg elsewhere.
+        let name = ffmpeg_name();
         let dir = tempfile::tempdir().expect("temp");
-        let beside = dir.path().join("ffmpeg.exe");
+        let beside = dir.path().join(name);
         std::fs::write(&beside, b"").expect("write");
         assert_eq!(resolve_ffmpeg(None, Some(dir.path()), None), Some(beside.clone()));
 
         let other = tempfile::tempdir().expect("temp");
-        let on_path = other.path().join("ffmpeg.exe");
+        let on_path = other.path().join(name);
         std::fs::write(&on_path, b"").expect("write");
         let path_var = std::env::join_paths([other.path()]).expect("join");
         assert_eq!(resolve_ffmpeg(None, Some(dir.path()), Some(&path_var)), Some(beside));
