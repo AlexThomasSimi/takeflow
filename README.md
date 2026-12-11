@@ -84,11 +84,14 @@ cargo build --release -p takeflow -p takeflow-mcp   # takeflow.exe and takeflow-
 cargo test --workspace --all-targets           # the suite
 ```
 
-Windows builds are attached to each [release](https://github.com/AlexThomasSimi/takeflow/releases/latest) —
-currently `Takeflow_0.2.3_x64-portable.zip`, with a `.sha256` beside it. Unzip it anywhere and run
+Builds are attached to each [release](https://github.com/AlexThomasSimi/takeflow/releases/latest), each
+with a `.sha256` beside it: `Takeflow_0.2.3_x64-portable.zip` for Windows, and
+`Takeflow_0.2.3_macos-arm64.tar.gz`, `Takeflow_0.2.3_macos-x64.tar.gz` and
+`Takeflow_0.2.3_linux-x64.tar.gz` for the other two. Unzip the Windows build anywhere and run
 `takeflow.exe`: nothing is installed, there are no shortcuts or registry entries, and your settings
-live in `%APPDATA%\Takeflow`. The build is unsigned, so SmartScreen may ask once before the first run.
-`cargo run -p xtask -- portable` produces the same zip from source, using nothing but Cargo.
+live in `%APPDATA%\Takeflow`. Unpack a `.tar.gz` and run `takeflow` the same way. The builds are
+unsigned, so SmartScreen may ask once before the first run. `cargo run -p xtask -- portable`
+produces the Windows zip from source, using nothing but Cargo.
 
 ## Layout
 
