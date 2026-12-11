@@ -70,7 +70,7 @@ jobs:
         include:
           - runner: macos-latest
             label: macos-arm64
-          - runner: macos-13
+          - runner: macos-15-intel
             label: macos-x64
           - runner: ubuntu-22.04
             label: linux-x64
