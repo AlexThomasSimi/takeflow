@@ -1,5 +1,5 @@
-use takeflow_core::model::{NamePreset, NumberingScope, ProbeStatus, Settings};
-use takeflow_core::{diagnostics_text, Diagnostics};
+use takeflow_core::model::{NumberingScope, ProbeStatus, Settings};
+use takeflow_core::{diagnostics_text, with_preset, Diagnostics};
 
 fn settings() -> Settings {
     Settings::default()
@@ -41,7 +41,10 @@ fn the_report_says_which_template_a_rename_would_use() {
     let global = report(&settings, Some("C:/clips"), &probe(Some("ffprobe")));
     assert!(global.contains("template: {date} - {n} (global template)"), "{global}");
 
-    settings.presets.insert("c:/clips".to_string(), NamePreset { name_template: Some("{session} {n}".to_string()), ..Default::default() });
+    // Built through the real entry point: a hand-written key has to guess the
+    // platform's case rule, which is why this test disagreed with the app on
+    // Linux and macOS.
+    let mut settings = with_preset(settings, "C:/clips", Some("{session} {n}"));
     settings.numbering = NumberingScope::Session;
     settings.gap_minutes = 30;
     let preset = report(&settings, Some("C:/clips"), &probe(Some("ffprobe")));
